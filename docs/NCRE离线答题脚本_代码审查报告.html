@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NCRE 一级 MS Office 离线答题脚本 · 第二轮代码审查报告</title>
+<style>
+  :root{
+    --ink:#1c2530; --muted:#5c6b7a; --line:#e3e8ee; --bg:#f6f8fa; --card:#ffffff;
+    --accent:#1f5d8f; --accent-soft:#eaf2f9; --ok:#1a7f52; --ok-soft:#e8f5ee;
+    --warn:#b5730d; --warn-soft:#fdf3e2; --bad:#b5332e; --bad-soft:#fbeceb;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;padding:0;background:var(--bg);color:var(--ink);
+       font-family:"Microsoft YaHei","PingFang SC","Segoe UI",Arial,sans-serif;
+       line-height:1.75;font-size:15px}
+  .wrap{max-width:960px;margin:0 auto;padding:0 24px 80px}
+  header{background:linear-gradient(135deg,#1f5d8f,#2d7ba8);color:#fff;padding:44px 24px 38px;margin-bottom:28px}
+  header .inner{max-width:960px;margin:0 auto}
+  .eyebrow{font-size:13px;letter-spacing:2px;opacity:.85;margin-bottom:10px}
+  h1{font-size:28px;margin:0 0 12px;font-weight:600;line-height:1.4}
+  .sub{font-size:14px;opacity:.9;margin:0}
+  .meta{margin-top:20px;display:flex;flex-wrap:wrap;gap:10px}
+  .meta span{background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.22);
+             border-radius:4px;padding:4px 12px;font-size:12.5px}
+  h2{font-size:20px;margin:38px 0 14px;padding-left:12px;border-left:4px solid var(--accent);font-weight:600}
+  h3{font-size:16px;margin:26px 0 10px;color:var(--accent);font-weight:600}
+  p{margin:10px 0}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:20px 24px;margin:16px 0}
+  .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:18px 0}
+  .kpi{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px 14px;text-align:center}
+  .kpi .v{font-size:26px;font-weight:700;color:var(--accent);line-height:1.3}
+  .kpi .l{font-size:12.5px;color:var(--muted);margin-top:4px}
+  table{width:100%;border-collapse:collapse;background:var(--card);font-size:13.5px;margin:14px 0}
+  th,td{border:1px solid var(--line);padding:9px 12px;text-align:left;vertical-align:top}
+  th{background:var(--accent-soft);color:var(--accent);font-weight:600;white-space:nowrap}
+  tbody tr:nth-child(even){background:#fafbfc}
+  code{font-family:Consolas,"Courier New",monospace;background:#f0f3f6;color:#24425c;
+       padding:1px 5px;border-radius:3px;font-size:12.8px}
+  pre{background:#1c2530;color:#e8eef4;border-radius:8px;padding:16px 20px;overflow-x:auto;
+      font-family:Consolas,"Courier New",monospace;font-size:13px;line-height:1.7}
+  pre code{background:none;color:inherit;padding:0}
+  .tag{display:inline-block;border-radius:3px;padding:1px 8px;font-size:12px;font-weight:600;white-space:nowrap}
+  .t-bad{background:var(--bad-soft);color:var(--bad)}
+  .t-mid{background:var(--warn-soft);color:var(--warn)}
+  .t-ok{background:var(--ok-soft);color:var(--ok)}
+  .callout{border-left:4px solid var(--warn);background:var(--warn-soft);padding:12px 18px;
+           border-radius:0 6px 6px 0;margin:16px 0;font-size:14px}
+  .callout.ok{border-left-color:var(--ok);background:var(--ok-soft)}
+  .callout.bad{border-left-color:var(--bad);background:var(--bad-soft)}
+  ul,ol{margin:10px 0;padding-left:24px}
+  li{margin:5px 0}
+  .issue{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:18px 22px;margin:16px 0}
+  .issue h3{margin-top:0}
+  .issue .hd{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px}
+  .issue .hd h3{margin:0}
+  .kv{margin:8px 0 0;font-size:14px}
+  .kv b{color:var(--accent)}
+  .foot{margin-top:40px;padding-top:18px;border-top:1px solid var(--line);
+        font-size:12.5px;color:var(--muted)}
+  @media print{body{background:#fff}header{background:#1f5d8f !important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+              .card,.kpi,table,.issue{break-inside:avoid}h2{page-break-after:avoid}}
+  @media(max-width:700px){.kpis{grid-template-columns:repeat(2,1fr)}h1{font-size:22px}}
+</style>
+</head>
+<body>
+<header><div class="inner">
+  <div class="eyebrow">代码审查报告 / CODE REVIEW</div>
+  <h1>NCRE 一级 MS Office 离线答题脚本<br>第二轮代码审查</h1>
+  <p class="sub">以本机真实题库逐条复核脚本假设，验证总结报告的数据与结论</p>
+  <div class="meta">
+    <span>审查日期：2026-12-21</span>
+    <span>审查对象：ncre_ms_answer.py（752 行）</span>
+    <span>数据源：G:\计算机\MS 题库 + G:\WEXAM</span>
+    <span>结论：1 项已修复 / 2 项待修复</span>
+  </div>
+</div></header>
+
+<div class="wrap">
+
+<h2>一、结论</h2>
+<div class="kpis">
+  <div class="kpi"><div class="v">3</div><div class="l">新发现的实质缺陷</div></div>
+  <div class="kpi"><div class="v">1</div><div class="l">本轮已修复</div></div>
+  <div class="kpi"><div class="v">2</div><div class="l">仍待修复</div></div>
+  <div class="kpi"><div class="v">5</div><div class="l">总结报告失实项</div></div>
+</div>
+<div class="card">
+<p>脚本主体工程质量可靠：全量备份兜底、单项失败汇总、预览模式、共享素材投票识别都做对了，总结报告的核心统计数据经得起核查。本轮审查在第一轮 8 个问题之外，<b>再发现 3 个会导致实际失分的实质缺陷</b>——其中「备份失败仍继续执行破坏性操作」已修复并补做回归，另 2 个（上网题取错图、文本内容不全）尚未修复。</p>
+<p class="callout ok" style="margin-bottom:0"><b>审查边界：</b>本轮对真实考生目录 <code>G:\WEXAM\15300001</code> 只做只读检查与 <code>--dry-run</code> 预览，<b>未写入任何文件</b>；所有真实执行（含修复验证）都在临时隔离副本上完成，验证后已清理。</p>
+</div>
+
+<h2>二、总结报告数据复核：属实的部分</h2>
+<p>以下报告声称的数据均已用本机题库实测确认无误。</p>
+<table>
+<thead><tr><th>报告声称</th><th>实测结果</th><th>结论</th></tr></thead>
+<tbody>
+  <tr><td>232 个 Que / 232 个 Ans 目录</td><td>232 / 232</td><td><span class="tag t-ok">属实</span></td></tr>
+  <tr><td>72 套卷、5,882 条评分点</td><td>72 套；5,882 条（文档类 5,760、基本操作 50、上网 30、邮件 42）</td><td><span class="tag t-ok">属实</span></td></tr>
+  <tr><td>文档类评分点累计 4,256.95 分</td><td>4,256.95</td><td><span class="tag t-ok">属实</span></td></tr>
+  <tr><td>共享素材仅 MSW048/056、MSI003/004、MSI006/008</td><td>全库 Que 目录哈希分组恰好 3 组，无遗漏</td><td><span class="tag t-ok">属实</span></td></tr>
+  <tr><td>当前卷识别为第 8 套</td><td>实跑识别第 8 套，4/4 类别一致（MSB008Que:3、MSE008Que:2、MSP008Que:2、MSW008Que:2）</td><td><span class="tag t-ok">属实</span></td></tr>
+  <tr><td>图片按期望字节数精确匹配可行</td><td>Exam001/003/004/006/009 的期望字节数在素材池中均有精确命中</td><td><span class="tag t-ok">属实</span></td></tr>
+  <tr><td>邮件附件素材可定位</td><td>8 个附件（shenbao.doc、wj.txt、统计.xlsx、jsjxkjj.txt、生日贺卡.jpg、值班表.docx、布达拉宫.jpg、open.docx）均可在 <code>Res</code> / <code>MSIxxxQue</code> 中找到</td><td><span class="tag t-ok">属实</span></td></tr>
+  <tr><td>手写最小 OOXML docx 可用</td><td>python-docx 正常解析出正文</td><td><span class="tag t-ok">属实</span></td></tr>
+</tbody>
+</table>
+
+<h2>三、实质缺陷</h2>
+
+<div class="issue">
+  <div class="hd"><h3>3.1 备份失败后仍继续执行破坏性操作</h3><span class="tag t-bad">高</span><span class="tag t-ok">本轮已修复</span></div>
+  <p class="kv"><b>位置：</b><code>make_backup()</code> 与 <code>main()</code> 的备份调用处。</p>
+  <p class="kv"><b>问题：</b><code>shutil.copytree</code> 失败时只记录一条失败信息便返回 <code>None</code>，<code>main</code> 照常往下执行；随后基本操作题会执行删除 / 移动 / 改名，而此时已没有任何可回滚的副本。总结报告「可完整回滚」的承诺在该场景下不成立。此外 <code>copytree</code> 中途失败会留下一个写了一半的备份目录，容易被误认为有效备份。</p>
+  <p class="kv"><b>修复：</b>备份失败时先删除残缺备份目录再返回 <code>None</code>；<code>main</code> 在任何 <code>apply_*</code> 执行之前中止并返回<b>退出码 5</b>，考生文件夹零写入；仅 <code>--no-backup</code> 与 <code>--dry-run</code> 两条显式路径可绕过。同步更新了文件头说明与 <code>--no-backup</code> 帮助文本。</p>
+  <p class="kv"><b>验证：</b>4 个场景全部通过——①源目录不存在返回 <code>None</code> 且无残留目录；②<code>copytree</code> 中途抛错（模拟文件被占用）后残缺目录被清理；③备份返回 <code>None</code> 时跑 <code>main</code> 得到退出码 5、考生目录只剩原有文件；④显式 <code>--no-backup</code> 照常执行。</p>
+</div>
+
+<div class="issue">
+  <div class="hd"><h3>3.2 上网题图片在无字节数提示时取错图</h3><span class="tag t-bad">高</span><span class="tag t-mid">待修复</span></div>
+  <p class="kv"><b>位置：</b><code>apply_internet()</code> 中 <code>elif pool: src = next(iter(pool.values()))[0]</code> 分支。</p>
+  <p class="kv"><b>触发条件：</b>评分点只有 <code>WebPage_SaveCotePic</code> / <code>WebPage_SaveContentPic</code> 且 <code>strNew2</code> 为空时，目标图片没有字节数提示，脚本退化为「取素材池中任意第一张图」。</p>
+  <p class="kv"><b>影响范围：</b>全库 5 个图片目标中<b>仅 Exam005 命中</b>（<code>\LIBAI.jpg</code>，1.5 分）；Exam001/003/004/006/009 均有同目标的 <code>WebPage_SaveFileSize</code> 提供字节数，不受影响。</p>
+  <p class="kv"><b>证据：</b>预览输出为「复制 0Q2161532-0.jpg -&gt; LIBAI.jpg（期望 ? 字节，实取 60009）」；按 Exam005 自身素材的遍历顺序，池中首张为 <code>WEBSITE\images\dufu.jpg</code>（9,473 字节）。两者都不是正确素材 <code>MSI005Que\WEBSITE\images\libai.jpg</code>（8,751 字节）。</p>
+  <p class="kv"><b>建议修复：</b>先用目标文件名 stem 与素材图名做大小写不敏感匹配（<code>LIBAI.jpg</code> → <code>libai.jpg</code>），命中则优先于尺寸匹配；仍无命中再回退到解析 <code>WebPage_Brows</code> 所指页面的图片引用。</p>
+</div>
+
+<div class="issue">
+  <div class="hd"><h3>3.3 上网题文本只写评分点给出的 2 个关键词</h3><span class="tag t-bad">高</span><span class="tag t-mid">待修复</span></div>
+  <p class="kv"><b>位置：</b><code>apply_internet()</code> 中 <code>text = "，".join(dict.fromkeys(keys))</code>。</p>
+  <p class="kv"><b>问题：</b>题目要求保存「所有」姓名，而评分点的 <code>strNew2</code> / <code>strNew3</code> 只给出首尾两个，脚本就直接按这两个生成文件内容。页面原文在考生目录 <code>WEBSITE</code> 下离线可读，脚本却没有使用。</p>
+  <table>
+  <thead><tr><th>卷号</th><th>题目要求</th><th>页面实际名单</th><th>脚本写入</th><th>分值</th></tr></thead>
+  <tbody>
+    <tr><td>Exam008</td><td>首页上<b>所有最强选手</b>的姓名</td><td>7 人：刘健、王峰、王昱珩、陈俊生、李威、周紫卉、胡庆文</td><td>刘健，胡庆文</td><td>3</td></tr>
+    <tr><td>Exam010</td><td>首页上<b>所有最强评审</b>的姓名</td><td>12 人：佟丽娅、宁静、徐静蕾、范冰冰、佟大为、周杰伦、高晓松、舒淇、蒋昌建、魏坤琳、陶晶莹、孟非</td><td>佟丽娅，孟非</td><td>3</td></tr>
+  </tbody>
+  </table>
+  <p class="kv"><b>影响：</b>两个 3 分评分点存在失分风险，取决于判分实现是「包含关键字」还是「包含全部姓名」。Exam002/003/004/006/007/009 的 txt / html 文本题同属此类形态。</p>
+  <p class="kv"><b>建议修复：</b>改为从 <code>WebPage_Brows</code> 指向的真实页面（位于考生目录 <code>WEBSITE</code> 下，离线可读）提取正文，评分点关键字仅作兜底。</p>
+</div>
+
+<h2>四、总结报告自身的失实项</h2>
+<p>以下 5 处与实测不符，建议一并更正。第 3 条已在本轮随修复同步更新，其余待确认。</p>
+<table>
+<thead><tr><th>#</th><th>报告原文</th><th>实测</th></tr></thead>
+<tbody>
+  <tr><td>1</td><td>第六节「当前卷（第 8 套）实跑」列举：按 15,318 字节匹配 <code>JIEMU.jpg</code>、<code>shenbao.doc</code> 附件、<code>.lnk</code> 快捷方式</td><td>这三项<b>都不属于第 8 套</b>：<code>JIEMU.jpg</code> 与 <code>shenbao.doc</code> 属 Exam001；<code>Base_Kuaijfs</code> 全库仅 1 条，在 Exam010。第 8 套实际只有 <code>Allnames.docx</code> + 5 条基本操作 + 3 条 <code>SendEmail_*</code></td></tr>
+  <tr><td>2</td><td>第五节 #2「<code>RecepEmail_InstAnnex</code> 每套虚报 1.5 分」</td><td>全库仅 Exam002 / 005 / 009 / 010 <b>四套</b>含该评分点，不是「每套」</td></tr>
+  <tr><td>3</td><td>第四节「740 行」</td><td>交付时实际 741 行；本轮修复后 752 行（<span class="tag t-ok">已更新</span>）</td></tr>
+  <tr><td>4</td><td>第七节「合计（操作题）80」</td><td>只对第 8 套成立：Exam007 实测 <b>80.5</b>（Word/Excel/PPT 60.5）</td></tr>
+  <tr><td>5</td><td>第六节「1–10 套全卷回归 10/10 零问题」</td><td>验收口径偏宽：3.2 与 3.3 两项在「文件是否生成 / 哈希是否一致」层面检查不出来，需按「图片字节数 + 页面实际内容」验收</td></tr>
+</tbody>
+</table>
+
+<h2>五、次要问题</h2>
+<ol>
+  <li><b>认卷只信 <code>Temp</code>，不与考生目录交叉校验。</b>实测当前 <code>Temp</code> 与 <code>Que</code> 完全一致（原始素材），考生目录 5 个文档已被改动，说明 <code>Temp</code> 的语义正确；但一旦 <code>Temp</code> 残留上一套卷的素材，脚本会整套写错答案——正是第一轮声称已根治的失败模式。建议增加同名文件数 / 哈希一致性校验，不一致时降级使用考生目录并告警。</li>
+  <li><b>属性设置三属性处理不对称。</b>只读位为 <code>True if yes(r) else False</code>，字段为空时也会无条件清除只读；隐藏 / 存档位在字段为空时保持 <code>None</code> 不变。全库 10 条该评分点的 <code>strNew1</code> 恰好都有值，暂不触发，属隐患。</li>
+  <li><b>路径解析只识别 <code>\WEXAM\&lt;数字&gt;\</code> 前缀。</b>若评分点出现带盘符的绝对路径，会拼出 <code>考生目录\G:\...</code> 之类的错误路径。</li>
+  <li><b>附件找不到素材时写 0 字节占位文件。</b>可能让「文件存在」类判定通过而内容判定失败，反而掩盖问题，不如直接报告缺失。</li>
+  <li><b>同尺寸多图时取 <code>pool[size][0]</code>。</b>结果依赖目录遍历次序，建议按目标名 stem 排序后再取。</li>
+</ol>
+
+<h2>六、建议处理顺序</h2>
+<ol>
+  <li><b>修 3.2 取图策略</b>：改动最小，直接挽回 Exam005 的 1.5 分，且不影响已有字节数匹配路径。</li>
+  <li><b>修 3.3 文本来源</b>：改为解析 <code>WEBSITE</code> 下的真实页面，挽回 Exam008 / Exam010 各 3 分，并覆盖其余 6 套的文本题。</li>
+  <li><b>补认卷交叉校验</b>：消除 <code>Temp</code> 残留导致整套写错答案的尾部风险。</li>
+  <li><b>更正总结报告失实项</b>：第四节第 1、2、4、5 条。</li>
+  <li><b>重跑 1–10 套回归</b>：验收口径从「文件是否生成」改为「图片字节数 + 页面实际内容 + 属性位」。</li>
+</ol>
+
+<h2>七、复核方法（可复现）</h2>
+<p>全部为只读操作或隔离副本上的执行，真实考生目录未被写入。</p>
+<pre><code># 认卷与当前卷计划预览
+python "D:\work buddy\ncre_ms_answer.py" --dry-run
+
+# 1-10 套逐卷计划预览（--exam 跳过识别，仅打印不落盘）
+for n in 1 2 3 4 5 6 7 8 9 10; do
+  python "D:\work buddy\ncre_ms_answer.py" --dry-run --exam $n
+done
+
+# 题库统计：Que/Ans 目录数、跨卷共享素材分组、评分点类型与分值分布
+# 素材核对：Temp / Que / 考生目录三者哈希比对、WEBSITE 页面正文提取</code></pre>
+<p>关键交叉验证：<code>Temp</code> 与 <code>MSW008Que</code> 哈希一致而考生目录中 <code>WORD1.docx</code> 等 5 个文档已被改动，据此确认 <code>Temp</code> 是原始素材副本、考生目录处于已部分作答状态。</p>
+
+<div class="foot">
+  报告生成于 2026-12-21 · 审查对象 <code>D:\work buddy\ncre_ms_answer.py</code> ·
+  配套交付物《NCRE离线答题脚本_总结报告.html》已同步更新第 9 项修复与相关结论 ·
+  所有验证均在隔离副本完成，真实考生目录未改动。
+</div>
+
+</div>
+</body>
+</html>

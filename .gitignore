@@ -1,0 +1,23 @@
+# Python bytecode / caches
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Portable Python runtimes and packaged binaries (not part of the source repo)
+_python38/
+_python38_x86/
+*.zip
+*.7z
+
+# Exam software runtime data (never commit local question banks or candidate files)
+WEXAM/
+_答案备份_*/
+Temptxt/
+*.lnk
+
+# OS / editor noise
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
+.idea/

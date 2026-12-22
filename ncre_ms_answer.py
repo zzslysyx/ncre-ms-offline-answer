@@ -1,0 +1,1147 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+NCRE 一级 MS Office（汪老师的个人课堂 / NCREOneProject）模拟考场 · 离线答题脚本
+================================================================================
+
+作用
+----
+在**不启动考试软件、不打开 Office、不联网**的前提下，直接把「模拟考场」当前这套卷子
+除选择题以外的操作题答案写到考生文件夹里，之后回到软件点「交卷/评分」即可。
+
+原理
+----
+软件安装目录（默认 G:\\计算机\\MS）里自带完整题库：
+    Resour\\MSW001Que / MSW001Ans ...   Que = 发给考生的原始素材，Ans = 做完后的标准答案
+    Resour\\MSE... / MSP...              Excel / PPT 同理
+    Resour\\MSB... / MSI...              基本操作题 / 上网题（仅前 10 套卷有）
+    XmlScorePoint\\Exam001 ...          每套卷的评分点（判分规则 + 期望值）
+    UserData\\OperationFile\\ExamN\\     题目文字与操作解析（RTF）
+考生答题目录（默认 G:\\WEXAM\\15300001），软件另存一份原始素材到 G:\\WEXAM\\Temp。
+
+卷子可能是「跨题型组合卷」：软件从各题型题库分别抽题，Word/Excel/PPT/基本操作/上网邮件
+可能各自属于不同套号（实测出现过 Word=68、Excel=66、PPT=69、基本操作=9、上网邮件=4）。
+因此脚本按「题型 -> 套号」映射工作；所有类别同号时等价于旧版单一卷号。
+依据优先级：命令行 --exam-map > --exam > 软件评分明细 Temptxt\\*Err.txt 反查 > 素材哈希按类别投票。
+
+脚本把 Temp 里的素材与所有 Que 目录做哈希比对，按类别认出套号，然后：
+    1) Word / Excel / PPT：复制对应 Ans 目录里的成品文件覆盖考生文件夹同名文件；
+    2) 基本操作题：按 ABase*.xml 的 strKey 指令执行复制/移动/改名/删除/新建/属性/快捷方式，
+       再用 Ans 目录做文件树对齐兜底；
+    3) 上网题：按 AInternet.xml 生成要求保存的图片（按期望字节数精确匹配素材图）、
+       txt / docx / html（内容为评分点给出的期望关键字）；
+    4) 邮件题：按 AOutLook.xml 落地要求保存/插入的附件文件；
+       收信、发信、通讯簿这类需要软件内"仿真 IE / 仿真 Outlook"状态的项目，
+       脚本无法伪造，会明确列出剩余分值和操作步骤。
+    5) 选择题：完全不读取、不修改 UserData\\ChooseFile 与 PracticeInfo.xml。
+
+用法
+----
+    双击「一键答题.bat」                          # 全自动：跨盘找题库/考生目录 -> 认卷 -> 答题 -> 报告
+    把整个文件夹拷进 U 盘，插到别的 Windows 机器双击即可，路径全部相对、自动跨盘定位
+    python ncre_ms_answer.py                      # 同上，命令行方式（覆盖前自动备份）
+    python ncre_ms_answer.py --discover            # 只打印自动探测到的路径，不答题
+    python ncre_ms_answer.py --dry-run            # 只预览将要做的动作，不写任何文件
+    python ncre_ms_answer.py --exam 8             # 指定第 8 套卷（所有题型统一，不自动识别）
+    python ncre_ms_answer.py --exam-map "W=68,E=66,P=69,B=9,N=4"
+                                                  # 组合卷：按题型分别指定套号（可只给部分）
+                                                  # W=Word E=Excel P=PPT B=基本操作 N=上网/邮件
+    python ncre_ms_answer.py --browse             # 若软件正开着模拟考场，顺带访问 localhost 页面
+                                                   # 以留下"浏览网页"记录（WebPage_Brows 分值）
+    python ncre_ms_answer.py --root ... --candidate ...
+    python ncre_ms_answer.py --no-backup          # 不做覆盖前全量备份
+    python ncre_ms_answer.py --txt-encoding utf-8-sig   # 上网题文本改用 UTF-8 BOM
+
+执行前默认把整个考生文件夹全量备份到 WEXAM\\_答案备份_<时间戳>（不在考生目录内），
+可完整回滚基本操作题的删除/移动/重命名；备份失败即中止，不对考生文件夹做任何修改。
+单项写入失败不会中断，会在结尾汇总列出。
+
+依赖：Python 3.7+ 标准库（Windows 7 请用 3.8.10）；随包 _python38（64 位）
+与 _python38_x86（32 位）均为免安装便携版，启动器按系统位数自动选择；仅 Windows。
+"""
+
+import argparse
+import ctypes
+import datetime
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+import sys
+import zipfile
+import xml.etree.ElementTree as ET
+from collections import Counter, defaultdict
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
+DEFAULT_ROOT = r"G:\计算机\MS"
+DEFAULT_WEXAM = r"G:\WEXAM"
+LNK_PATH = r"C:\Users\Public\Desktop\汪老师的个人课堂-计算机一级MS Office应用.lnk"
+CAT_NAME = {"MSW": "字处理题", "MSE": "电子表格题", "MSP": "演示文稿题",
+           "MSB": "基本操作题", "MSI": "上网题"}
+EXAM_CATS = ("MSW", "MSE", "MSP", "MSB", "MSI")
+# --exam-map 的简写：W/E/P/B/N，也接受全称与常见英文别名
+EXAM_ALIAS = {"W": "MSW", "E": "MSE", "P": "MSP", "B": "MSB", "N": "MSI", "I": "MSI",
+              "WORD": "MSW", "EXCEL": "MSE", "PPT": "MSP", "BASE": "MSB",
+              "NET": "MSI", "MAIL": "MSI", "INTERNET": "MSI", "OUTLOOK": "MSI"}
+IMAGE_EXT = (".jpg", ".jpeg", ".png", ".gif", ".bmp")
+
+# Windows 文件属性
+FILE_ATTRIBUTE_READONLY = 0x0001
+FILE_ATTRIBUTE_HIDDEN = 0x0002
+FILE_ATTRIBUTE_ARCHIVE = 0x0020
+
+FAILURES = []
+
+
+def log(msg=""):
+    print(msg)
+
+
+def fail(msg):
+    """记录非致命失败，让脚本继续跑完其余动作。"""
+    FAILURES.append(msg)
+    log("    ! %s" % msg)
+
+
+# --------------------------------------------------------------------------- #
+# 基础工具
+# --------------------------------------------------------------------------- #
+def md5(path):
+    h = hashlib.md5()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def walk_files(base):
+    """返回 {相对路径(小写键, 原值): (绝对路径, size, md5)}"""
+    out = {}
+    for root, _dirs, files in os.walk(base):
+        for fn in files:
+            p = os.path.join(root, fn)
+            rel = os.path.relpath(p, base)
+            out[rel.lower()] = (rel, p, os.path.getsize(p), md5(p))
+    return out
+
+
+def parse_lnk_target(lnk):
+    """从 .lnk 里粗略提取目标 exe 路径（用于自动定位安装目录）。"""
+    try:
+        d = open(lnk, "rb").read()
+        m = re.search(rb"[A-Za-z]:\\[\x20-\x7e\x80-\xff]{2,200}?\.exe", d)
+        if m:
+            return m.group(0).decode("gbk", "ignore")
+    except Exception:
+        pass
+    return None
+
+
+SKIP_DIRS = {"windows", "program files", "program files (x86)", "programdata",
+             "users", "documents and settings", "$recycle.bin",
+             "system volume information", "recovery", "appdata", "temp"}
+
+# 第三层只深入名称像「安装/软件/考试」的目录，避免全盘递归
+DEEP_HINT = ("软件", "考试", "等级", "计算机", "ncre", "一级", "office",
+             "program", "应用", "工具", "学习", "教学", "题库")
+
+
+def available_drives():
+    """返回本机可用盘符根目录列表，如 ['C:\\\\', 'D:\\\\']。"""
+    out = []
+    try:
+        mask = ctypes.windll.kernel32.GetLogicalDrives()
+    except Exception:
+        return out
+    for i in range(26):
+        if mask & (1 << i):
+            d = chr(ord("A") + i) + ":\\"
+            try:
+                if os.path.isdir(d):
+                    out.append(d)
+            except Exception:
+                pass
+    return out
+
+
+def drive_type(path):
+    """GetDriveTypeW：2=可移动(U盘) 3=本地硬盘 4=网络 5=光驱 6=RAM盘。"""
+    try:
+        ctypes.windll.kernel32.GetDriveTypeW.argtypes = [ctypes.c_wchar_p]
+        ctypes.windll.kernel32.GetDriveTypeW.restype = ctypes.c_uint
+        d = os.path.splitdrive(os.path.abspath(path))[0]
+        return ctypes.windll.kernel32.GetDriveTypeW(d + os.sep) if d else 0
+    except Exception:
+        return 0
+
+
+def _valid_root(p):
+    """真题库特征：含 Resour 与 XmlScorePoint，且 Resour 下有 MSxNNNQue 目录。"""
+    if not (os.path.isdir(p) and
+            os.path.isdir(os.path.join(p, "Resour")) and
+            os.path.isdir(os.path.join(p, "XmlScorePoint"))):
+        return False
+    try:
+        return any(re.fullmatch(r"MS[WEBPI]\d{3}Que", x, re.I)
+                   for x in os.listdir(os.path.join(p, "Resour")))
+    except Exception:
+        return False
+
+
+def _rank_root(p, shortcut_dir):
+    """候选打分：快捷方式指向 > 同盘有 WEXAM > 本地硬盘 > 可移动盘(U盘)。"""
+    drive = os.path.splitdrive(os.path.abspath(p))[0]
+    dt = drive_type(p)
+    score = 0
+    if shortcut_dir and os.path.normcase(os.path.normpath(p)) == \
+            os.path.normcase(os.path.normpath(shortcut_dir)):
+        score += 100
+    if drive and os.path.isdir(os.path.join(drive + os.sep, "WEXAM")):
+        score += 40
+    if dt == 3:
+        score += 10
+    elif dt == 2:
+        score -= 20
+    return -score
+
+
+def discover_root():
+    """跨盘自动定位软件安装目录（U 盘插入其它机器时也能找到本地题库）。
+
+    顺序：桌面快捷方式 -> 各盘常见安装名 -> 各盘三层浅扫（第三层仅深入像安装目录的项）。
+    候选按「快捷方式指向 / 同盘有 WEXAM / 本地硬盘 / 可移动盘」打分，
+    优先目标机器本地题库，避免把 U 盘自身的杂散目录误认成题库。
+    """
+    cands = []
+    shortcut_dir = None
+    t = parse_lnk_target(LNK_PATH)
+    if t and os.path.isfile(t):
+        shortcut_dir = os.path.dirname(t)
+        cands.append(shortcut_dir)
+    for d in available_drives():
+        for name in ("计算机\\MS", "NCRE", "NCREOneProject", "MS Office",
+                     "计算机等级考试", "一级MS", "NCRE1"):
+            p = os.path.join(d, name)
+            if os.path.isdir(p):
+                cands.append(p)
+        try:
+            entries = os.listdir(d)
+        except Exception:
+            continue
+        for e in entries:
+            if e.lower() in SKIP_DIRS or e.startswith("$"):
+                continue
+            p = os.path.join(d, e)
+            if not os.path.isdir(p):
+                continue
+            if _valid_root(p):
+                cands.append(p)
+                continue
+            try:
+                for e2 in os.listdir(p):
+                    if e2.lower() in SKIP_DIRS:
+                        continue
+                    p2 = os.path.join(p, e2)
+                    if not os.path.isdir(p2):
+                        continue
+                    if _valid_root(p2):
+                        cands.append(p2)
+                        continue
+                    if not any(h in e2.lower() for h in DEEP_HINT):
+                        continue
+                    try:
+                        for e3 in os.listdir(p2):
+                            p3 = os.path.join(p2, e3)
+                            if os.path.isdir(p3) and _valid_root(p3):
+                                cands.append(p3)
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+    seen, uniq = set(), []
+    for p in cands:
+        p = os.path.normpath(p)
+        if p.lower() in seen:
+            continue
+        seen.add(p.lower())
+        if _valid_root(p):
+            uniq.append(p)
+    for p in sorted(uniq, key=lambda x: _rank_root(x, shortcut_dir)):
+        return p
+    return None
+
+
+def discover_wexam(root):
+    """跨盘定位 WEXAM 根目录：优先题库同盘，其次本地硬盘，可移动盘降权。"""
+    cands = []
+    if root:
+        drive = os.path.splitdrive(root)[0]
+        if drive:
+            cands.append(os.path.join(drive + os.sep, "WEXAM"))
+    for d in available_drives():
+        cands.append(os.path.join(d, "WEXAM"))
+    seen, uniq = set(), []
+    for p in cands:
+        p = os.path.normpath(p)
+        if p.lower() in seen or not os.path.isdir(p):
+            continue
+        seen.add(p.lower())
+        try:
+            subs = os.listdir(p)
+        except Exception:
+            continue
+        if os.path.isdir(os.path.join(p, "Temp")) or any(
+                x[:1].isdigit() and os.path.isdir(os.path.join(p, x))
+                and not x.startswith("_答案备份_") for x in subs):
+            uniq.append(p)
+    root_drive = os.path.splitdrive(root)[0].upper() if root else ""
+    uniq.sort(key=lambda x: (
+        0 if root_drive and os.path.splitdrive(x)[0].upper() == root_drive else 1,
+        drive_type(x) == 2,
+        x))
+    return uniq[0] if uniq else None
+
+
+def find_root(arg_root):
+    if arg_root:
+        return arg_root
+    t = parse_lnk_target(LNK_PATH)
+    if t and os.path.isfile(t) and _valid_root(os.path.dirname(t)):
+        return os.path.dirname(t)
+    if _valid_root(DEFAULT_ROOT):
+        return DEFAULT_ROOT
+    return discover_root()
+
+
+def find_candidate(root, arg_candidate, wexam):
+    if arg_candidate:
+        # 显式指定考生目录时仍找同级 Temp 作干净素材副本：考生目录可能已被写入
+        # 答案文件，用它认卷会污染哈希（组合卷尤其容易把基本操作套号判错）。
+        t = os.path.join(os.path.dirname(os.path.abspath(arg_candidate)), "Temp")
+        return arg_candidate, t if os.path.isdir(t) else None
+    base = wexam or discover_wexam(root) or (
+        DEFAULT_WEXAM if os.path.isdir(DEFAULT_WEXAM) else None)
+    if not base:
+        return None, None
+    temp = os.path.join(base, "Temp")
+    subs = [d for d in os.listdir(base)
+            if os.path.isdir(os.path.join(base, d))
+            and d.lower() != "temp"
+            and not d.startswith("_答案备份_")] if os.path.isdir(base) else []
+    cand = None
+    if "15300001" in subs:
+        cand = os.path.join(base, "15300001")
+    if cand is None and subs:
+        cand = os.path.join(base, sorted(subs)[0])
+    return cand, temp if os.path.isdir(temp) else None
+
+
+def read_score_points(root, exam):
+    """返回 {类别: [dict,...]}，类别按文件名前缀划分。
+
+    exam 为 int 时读单一 ExamNNN 目录（旧版行为）；为 {题型: 套号} 映射时，
+    按题型从各自的 ExamNNN 目录读取对应前缀的 XML（跨题型组合卷）。
+    """
+    out = defaultdict(list)
+    if isinstance(exam, dict):
+        pairs = []
+        for cat, num in exam.items():
+            if cat not in EXAM_CATS:
+                continue
+            d = os.path.join(root, "XmlScorePoint", "Exam%03d" % num)
+            if not os.path.isdir(d):
+                continue
+            for fn in sorted(os.listdir(d)):
+                if fn.lower().endswith(".xml") and score_cat(fn) == cat:
+                    pairs.append((d, fn))
+    else:
+        d = os.path.join(root, "XmlScorePoint", "Exam%03d" % exam)
+        pairs = [(d, fn) for fn in sorted(os.listdir(d))] if os.path.isdir(d) else []
+    for d, fn in pairs:
+        cat = ("base" if fn.startswith("ABase") else
+               "internet" if fn.startswith("AInternet") else
+               "outlook" if fn.startswith("AOutLook") else "doc")
+        try:
+            tree = ET.parse(os.path.join(d, fn))
+        except Exception as e:
+            log("  ! 评分点解析失败 %s: %s" % (fn, e))
+            continue
+        for sp in tree.getroot().iter():
+            if sp.tag.split("}")[-1] != "ScorePoint":
+                continue
+            g = {}
+            for c in sp:
+                g[c.tag.split("}")[-1]] = (c.text or "").strip()
+            g["_file"] = fn
+            out[cat].append(g)
+    return out
+
+
+def field(sp, *names):
+    for n in names:
+        v = sp.get(n, "")
+        if v:
+            return v
+    return ""
+
+
+def exam_of(exam, cat):
+    """exam 可以是 int（旧版：所有题型同一套）或 {题型: 套号} 映射。"""
+    if isinstance(exam, dict):
+        v = exam.get(cat)
+        if v:
+            return v
+        # 映射不完整时的兜底，避免 %03d 收到 None
+        return exam.get("MSB") or next(iter(exam.values()), 1)
+    return exam
+
+
+def score_cat(fn):
+    """评分点 XML 文件名 -> 题型键（用于按套号分别读取）。"""
+    if fn.startswith("ABase"):
+        return "MSB"
+    if fn.startswith("AInternet") or fn.startswith("AOutLook"):
+        return "MSI"
+    if fn.startswith("AWord"):
+        return "MSW"
+    if fn.startswith("AExcel"):
+        return "MSE"
+    if fn.startswith("APPT"):
+        return "MSP"
+    return None
+
+
+def parse_exam_map(s):
+    """解析 --exam-map "W=68,E=66,P=69,B=9,N=4"，允许只给部分类别。"""
+    out = {}
+    for part in s.replace(";", ",").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "=" not in part:
+            raise ValueError("格式应为 类别=套号，例如 W=68：%s" % part)
+        k, v = part.split("=", 1)
+        k = EXAM_ALIAS.get(k.strip().upper(), k.strip().upper())
+        if k not in EXAM_CATS:
+            raise ValueError("未知题型 %s（可用 %s）" % (k, "/".join(EXAM_CATS)))
+        n = int(v.strip())
+        if not 1 <= n <= 72:
+            raise ValueError("套号 %d 超出 1..72" % n)
+        out[k] = n
+    return out
+
+
+def exam_desc(exam):
+    """日志里的卷号描述：统一套号沿用旧格式，组合卷逐项列出。"""
+    if not isinstance(exam, dict):
+        return "第 %d 套" % exam
+    vals = set(exam.values())
+    if len(vals) == 1:
+        return "第 %d 套" % vals.pop()
+    return "组合卷 " + " ".join("%s=%d" % (k, exam_of(exam, k))
+                               for k in EXAM_CATS if exam.get(k))
+
+
+def rel_to_cand(raw, cand):
+    """把评分点里的 '\\XXX\\YYY' 或 '\\WEXAM\\15300001\\XXX' 转成绝对路径。"""
+    s = (raw or "").strip().strip('"').replace("/", "\\").lstrip("\\")
+    parts = [p for p in s.split("\\") if p]
+    if len(parts) >= 2 and parts[0].upper() == "WEXAM" and parts[1].isdigit():
+        parts = parts[2:]
+    return os.path.join(cand, *parts) if parts else cand
+
+
+def win_attr(path, readonly=None, hidden=None, archive=None):
+    """设置/清除 Windows 只读、隐藏、存档属性。"""
+    if os.name != "nt":
+        return
+    k = ctypes.windll.kernel32
+    k.GetFileAttributesW.restype = ctypes.c_uint32
+    cur = k.GetFileAttributesW(ctypes.c_wchar_p(path))
+    if cur == 0xFFFFFFFF:
+        return
+    for flag, val in ((FILE_ATTRIBUTE_READONLY, readonly),
+                      (FILE_ATTRIBUTE_HIDDEN, hidden),
+                      (FILE_ATTRIBUTE_ARCHIVE, archive)):
+        if val is None:
+            continue
+        cur = (cur | flag) if val else (cur & ~flag)
+    k.SetFileAttributesW(ctypes.c_wchar_p(path), ctypes.c_uint32(cur))
+
+
+def safe_copy(src, dst, dry, note=""):
+    """复制单个文件；失败只记录不中断（考试软件可能正占用目标文件）。"""
+    if dry:
+        log("    [预览] 复制 %s -> %s %s" % (os.path.basename(src), os.path.basename(dst), note))
+        return True
+    try:
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        if os.path.exists(dst):
+            win_attr(dst, readonly=False, hidden=False)
+        shutil.copy2(src, dst)
+        log("    + %s %s" % (os.path.basename(dst), note))
+        return True
+    except Exception as e:
+        fail("复制 %s 失败: %s（文件可能被 Office/考试软件占用）" % (os.path.basename(dst), e))
+        return False
+
+
+def make_backup(cand, dry):
+    """全量备份考生文件夹到 WEXAM\\_答案备份_<时间戳>。
+
+    全量而非按需备份：基本操作题含删除/移动/重命名，只备份被覆盖文件无法回滚。
+    备份目录位于考生文件夹之外，不会干扰评分。
+    失败时清掉写了一半的备份目录并返回 None，由调用方中止——没有可回滚的副本
+    就不能执行破坏性操作。
+    """
+    if dry:
+        return None
+    dest = os.path.join(os.path.dirname(cand), "_答案备份_" +
+                        datetime.datetime.now().strftime("%Y%m%d_%H%M%S"))
+    try:
+        shutil.copytree(cand, dest)
+        return dest
+    except Exception as e:
+        if os.path.isdir(dest):
+            shutil.rmtree(dest, ignore_errors=True)
+        log("全量备份失败: %s" % e)
+        return None
+
+
+# --------------------------------------------------------------------------- #
+# 卷号识别
+# --------------------------------------------------------------------------- #
+def detect_from_errors(root, fresh_after=None):
+    """用软件评分后生成的 MS\\Temptxt\\*Err.txt 反查各题型套号。
+
+    明细里每行形如「错误类型^没有将……」，正好对应评分点 XML 的 strDescrErr。
+    逐套比对描述集合，取命中最多且覆盖 >=80% 的一套；组合卷下比素材哈希精确。
+
+    fresh_after 为素材副本(Temp)的 mtime：早于它的明细属于上一套卷，必须忽略，
+    否则换卷后残留的旧明细会把新卷套号带偏（实测曾导致整卷答案写错套）。
+    """
+    tmp = os.path.join(root, "Temptxt")
+    if not os.path.isdir(tmp):
+        return {}, "无评分明细"
+    sp_root = os.path.join(root, "XmlScorePoint")
+    pref = {"MSW": ("AWord",), "MSE": ("AExcel",), "MSP": ("APPT",),
+            "MSB": ("ABase",), "MSI": ("AInternet", "AOutLook")}
+    pairs = [("AWordErr1.txt", "MSW"), ("AExcelErr1.txt", "MSE"),
+             ("APPTErr.txt", "MSP"), ("AInternetErr.txt", "MSI"),
+             ("AOutLookErr.txt", "MSI")]
+    out, notes = {}, []
+    for fn, cat in pairs:
+        p = os.path.join(tmp, fn)
+        if not os.path.isfile(p):
+            continue
+        try:
+            st = os.path.getmtime(p)
+        except OSError:
+            continue
+        if fresh_after and st < fresh_after - 2:
+            notes.append("%s 早于素材刷新，已忽略（疑为上一套卷的明细）" % fn)
+            continue
+        try:
+            with open(p, "r", encoding="utf-8-sig", errors="replace") as f:
+                t = f.read()
+        except Exception:
+            continue
+        errs = set(l.split("^")[-1].strip() for l in t.splitlines() if "^" in l)
+        if not errs:
+            continue
+        best_n, best_hit = None, 0
+        for n in range(1, 73):
+            d = os.path.join(sp_root, "Exam%03d" % n)
+            if not os.path.isdir(d):
+                continue
+            desc = set()
+            for f in os.listdir(d):
+                if not f.lower().endswith(".xml") or not f.startswith(pref[cat]):
+                    continue
+                try:
+                    tree = ET.parse(os.path.join(d, f))
+                except Exception:
+                    continue
+                for el in tree.getroot().iter():
+                    if el.tag.split("}")[-1] != "ScorePoint":
+                        continue
+                    for c in el:
+                        if c.tag.split("}")[-1] in ("strDescrErr", "strDescr"):
+                            v = (c.text or "").strip()
+                            if v:
+                                desc.add(v)
+            hit = len(errs & desc)
+            if hit > best_hit:
+                best_n, best_hit = n, hit
+        if best_n and best_hit >= 3 and best_hit >= len(errs) * 0.8:
+            prev = out.get(cat)
+            if prev and prev != best_n:
+                notes.append("%s 类两份明细分别指向第 %d/%d 套，取后者" % (cat, prev, best_n))
+            out[cat] = best_n
+            notes.append("%s=%d(%d/%d 条命中)" % (cat, best_n, best_hit, len(errs)))
+    return out, "；".join(notes) or "评分明细无有效线索"
+
+
+def detect_exam(root, temp_dir, cand):
+    """按题型识别套号，返回 ({题型: 套号}, 说明)。
+
+    软件可能抽「跨题型组合卷」：Word/Excel/PPT/基本操作/上网邮件分别来自不同套。
+    旧版把类别投票压成单一数字会写错套答案，这里改为按类别各取最优套号；
+    MSI 网站素材在多套间完全复用而平票时，用评分明细反查消歧。
+    """
+    source = temp_dir if temp_dir and os.path.isdir(temp_dir) else cand
+    if not source or not os.path.isdir(source):
+        return None, "找不到素材目录"
+    cur = walk_files(source)
+    per_cat = defaultdict(Counter)
+    hits = defaultdict(list)
+    res = os.path.join(root, "Resour")
+    for d in os.listdir(res):
+        m = re.fullmatch(r"(MS[WEBPI])(\d{3})Que", d, re.I)
+        if not m:
+            continue
+        cat, num = m.group(1).upper(), int(m.group(2))
+        q = walk_files(os.path.join(res, d))
+        same = sum(1 for rel, (_r, _p, _s, h) in q.items()
+                   if rel in cur and cur[rel][3] == h and cur[rel][2] == _s)
+        if same:
+            per_cat[cat][num] += same
+            hits[num].append("%s:%d" % (d, same))
+    fresh_after = None
+    try:
+        fresh_after = os.path.getmtime(temp_dir if temp_dir and os.path.isdir(temp_dir)
+                                      else source)
+    except OSError:
+        pass
+    err_map, err_note = detect_from_errors(root, fresh_after)
+    if not per_cat and not err_map:
+        return None, "素材与题库 Que 目录无哈希匹配（可能已改过或卷子未初始化），且无评分明细线索"
+    mapping, warns = {}, []
+    for cat in EXAM_CATS:
+        counter = per_cat.get(cat)
+        if counter:
+            best = max(counter.values())
+            tied = sorted(n for n, v in counter.items() if v == best)
+            if len(tied) > 1:
+                pick = err_map.get(cat)
+                if pick in tied:
+                    mapping[cat] = pick
+                    warns.append("%s 类素材在第 %s 套间复用，依评分明细取第 %d 套"
+                                 % (cat, "/".join(map(str, tied)), pick))
+                else:
+                    mapping[cat] = tied[0]
+                    warns.append("%s 类素材在第 %s 套间复用，暂取第 %d 套（建议 --exam-map 指定）"
+                                 % (cat, "/".join(map(str, tied)), tied[0]))
+            else:
+                mapping[cat] = tied[0]
+        # 评分明细只用于填补哈希缺失的类别、以及平票消歧；素材哈希是干净的
+        # Temp 副本算出来的，比可能过期的明细更可信，冲突时不覆盖。
+        if cat in err_map and cat not in mapping:
+            mapping[cat] = err_map[cat]
+        elif cat in err_map and mapping.get(cat) != err_map[cat]:
+            warns.append("%s 类评分明细第 %d 套与素材哈希第 %d 套冲突，以素材哈希为准"
+                         % (cat, err_map[cat], mapping[cat]))
+    if not mapping:
+        return None, "各题型均无可用套号线索；请用 --exam N 或 --exam-map 指定"
+    fallback = Counter(mapping.values()).most_common(1)[0][0]
+    for cat in EXAM_CATS:
+        if cat not in mapping:
+            mapping[cat] = fallback
+            warns.append("%s 无独立线索，沿用第 %d 套" % (cat, fallback))
+    hit_desc = ", ".join(x for n in sorted(set(mapping.values())) for x in hits.get(n, []))
+    why = "素材 %s；按题型套号 %s；哈希命中 %s" % (
+        source, " ".join("%s=%d" % (k, mapping[k]) for k in EXAM_CATS),
+        hit_desc or "(无)")
+    if err_map or "已忽略" in err_note:
+        why += "；评分明细: " + err_note
+    if warns:
+        why += "；⚠ " + "；".join(warns)
+    return mapping, why
+
+
+# --------------------------------------------------------------------------- #
+# 1. Word / Excel / PPT 成品答案
+# --------------------------------------------------------------------------- #
+def apply_doc_answers(root, exam, cand, dry):
+    log("\n[1] 字处理 / 电子表格 / 演示文稿：写入标准答案文件")
+    total = 0
+    for cat in ("MSW", "MSE", "MSP"):
+        n = exam_of(exam, cat)
+        ans = os.path.join(root, "Resour", "%s%03dAns" % (cat, n))
+        if not os.path.isdir(ans):
+            log("  - %s：本卷无此题库目录，跳过" % CAT_NAME[cat])
+            continue
+        files = walk_files(ans)
+        if not files:
+            log("  - %s：答案目录为空，跳过" % CAT_NAME[cat])
+            continue
+        log("  %s <- %s%03dAns (%d 个文件)" % (CAT_NAME[cat], cat, n, len(files)))
+        for rel, src, _sz, _h in files.values():
+            dst = os.path.join(cand, rel)
+            safe_copy(src, dst, dry)
+            total += 1
+    return total
+
+
+# --------------------------------------------------------------------------- #
+# 2. 基本操作题
+# --------------------------------------------------------------------------- #
+def apply_base(root, exam, cand, sps, dry):
+    log("\n[2] 基本操作题：按 ABase 评分点执行文件操作")
+    pts = sps.get("base", [])
+    if not pts:
+        log("  - 本卷无基本操作题（新版真题已取消），跳过")
+        return 0
+    done = 0
+
+    def yes(v):
+        return v.strip().startswith("是")
+
+    for sp in pts:
+        key = field(sp, "strKey")
+        old = rel_to_cand(sp.get("strOld", ""), cand)
+        now = rel_to_cand(sp.get("strNow", ""), cand)
+        desc = field(sp, "strDescrErr")
+        try:
+            if key == "Base_Fuz":                       # 复制文件或文件夹
+                if os.path.isdir(old):
+                    if not dry:
+                        os.makedirs(os.path.dirname(now), exist_ok=True)
+                        if os.path.exists(now):
+                            shutil.rmtree(now, ignore_errors=True)
+                        shutil.copytree(old, now)
+                    log("    + 复制目录 %s -> %s" % (os.path.relpath(old, cand), os.path.relpath(now, cand)))
+                elif os.path.isfile(old):
+                    safe_copy(old, now, dry)
+                else:
+                    log("    ~ 源不存在（可能已完成）: %s" % os.path.relpath(old, cand))
+                done += 1
+            elif key in ("Base_Yid", "Base_Chongmm"):   # 移动 / 重命名
+                if os.path.exists(old):
+                    if not dry:
+                        os.makedirs(os.path.dirname(now), exist_ok=True)
+                        if os.path.exists(now):
+                            os.remove(now) if os.path.isfile(now) else shutil.rmtree(now)
+                        shutil.move(old, now)
+                    log("    + %s %s -> %s" % ("移动/改名" if key == "Base_Yid" else "重命名",
+                                               os.path.relpath(old, cand), os.path.relpath(now, cand)))
+                else:
+                    log("    ~ 源不存在（可能已完成）: %s" % os.path.relpath(old, cand))
+                done += 1
+            elif key == "Base_Xinj":                    # 新建文件夹
+                if not dry:
+                    os.makedirs(now, exist_ok=True)
+                log("    + 新建文件夹 %s" % os.path.relpath(now, cand))
+                done += 1
+            elif key == "Base_Shancwj":                 # 删除文件或文件夹
+                if os.path.isdir(old):
+                    if not dry:
+                        win_attr(old, readonly=False, hidden=False)
+                        shutil.rmtree(old, ignore_errors=True)
+                    log("    - 删除目录 %s" % os.path.relpath(old, cand))
+                elif os.path.isfile(old):
+                    if not dry:
+                        win_attr(old, readonly=False, hidden=False)
+                        os.remove(old)
+                    log("    - 删除文件 %s" % os.path.relpath(old, cand))
+                else:
+                    log("    ~ 已不存在: %s" % os.path.relpath(old, cand))
+                done += 1
+            elif key == "Base_Shezsx":                  # 只读 / 隐藏 / 存档
+                r, h = field(sp, "strNew1"), field(sp, "strNew2")
+                a = field(sp, "strNew3")
+                if not dry and os.path.exists(now):
+                    win_attr(now,
+                             readonly=True if yes(r) else False,
+                             hidden=True if yes(h) else (False if h else None),
+                             archive=False if a.strip().startswith("否") else
+                                     (True if a.strip().startswith("是") else None))
+                log("    * 属性 %s 只读=%s 隐藏=%s 存档=%s" %
+                    (os.path.relpath(now, cand), r or "-", h or "-", a or "-"))
+                done += 1
+            elif key == "Base_Kuaijfs":                 # 创建快捷方式
+                make_shortcut(old, now, dry)
+                done += 1
+            else:
+                log("    ! 未实现的指令 %s：%s" % (key, desc[:60]))
+        except Exception as e:
+            log("    ! %s 执行失败: %s" % (key, e))
+
+    # 兜底：用 MSBxxxAns 对齐文件树（覆盖指令未覆盖到的细节）
+    nb = exam_of(exam, "MSB")
+    ans = os.path.join(root, "Resour", "MSB%03dAns" % nb)
+    que = os.path.join(root, "Resour", "MSB%03dQue" % nb)
+    if os.path.isdir(ans):
+        af = walk_files(ans)
+        log("  对齐标准答案树 %s (%d 个文件)" % (os.path.basename(ans), len(af)))
+        for rel, src, _sz, _h in af.values():
+            safe_copy(src, os.path.join(cand, rel), dry)
+        if os.path.isdir(que):
+            qf, akeys = walk_files(que), set(af.keys())
+            for rel, _src, _sz, _h in qf.values():
+                if rel.lower() not in akeys:
+                    p = os.path.join(cand, rel)
+                    if os.path.isfile(p):
+                        if not dry:
+                            win_attr(p, readonly=False, hidden=False)
+                            os.remove(p)
+                        log("    - 清理（答案树中不存在）%s" % rel)
+    # 对齐后重新落实属性（复制会清掉只读位）
+    if not dry:
+        for sp in pts:
+            if field(sp, "strKey") == "Base_Shezsx":
+                now = rel_to_cand(sp.get("strNow", ""), cand)
+                r, h, a = field(sp, "strNew1"), field(sp, "strNew2"), field(sp, "strNew3")
+                if os.path.exists(now):
+                    win_attr(now, readonly=True if yes(r) else False,
+                             hidden=True if yes(h) else (False if h else None),
+                             archive=False if a.strip().startswith("否") else
+                                     (True if a.strip().startswith("是") else None))
+    return done
+
+
+def make_shortcut(target, lnk, dry):
+    """Base_Kuaijfs：创建 .lnk（优先用 PowerShell 的 WScript.Shell，用户终端可用）。"""
+    if os.path.exists(lnk):
+        return
+    if dry:
+        log("    + 创建快捷方式 %s -> %s" % (os.path.basename(lnk), target))
+        return
+    ps = ('$s=(New-Object -ComObject WScript.Shell).CreateShortcut(\'%s\');'
+          '$s.TargetPath=\'%s\';$s.WorkingDirectory=\'%s\';$s.Save()' %
+          (lnk.replace("'", "''"), target.replace("'", "''"), os.path.dirname(target).replace("'", "''")))
+    try:
+        subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+                       check=True, capture_output=True, timeout=20)
+        log("    + 创建快捷方式 %s" % os.path.basename(lnk))
+    except Exception as e:
+        log("    ! 快捷方式创建失败（该评分点 2 分需手动创建）: %s" % e)
+
+
+# --------------------------------------------------------------------------- #
+# 3. 上网题
+# --------------------------------------------------------------------------- #
+def make_min_docx(path, text, dry):
+    """不依赖 python-docx，手写最小 OOXML docx。"""
+    if dry:
+        log("    [预览] 生成 %s，内容: %s" % (os.path.basename(path), text[:70]))
+        return
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    esc = (text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+    ct = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+          '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+          '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+          '<Default Extension="xml" ContentType="application/xml"/>'
+          '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+          '</Types>')
+    rels = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+            '</Relationships>')
+    doc = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+           '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+           '<w:body><w:p><w:r><w:t xml:space="preserve">%s</w:t></w:r></w:p>'
+           '<w:sectPr/></w:body></w:document>' % esc)
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", ct)
+        z.writestr("_rels/.rels", rels)
+        z.writestr("word/document.xml", doc)
+
+
+def collect_images(root, exam, cand):
+    """收集可用作'保存网页图片'的素材图：{size: [path,...]}，并附路径列表。"""
+    pool = defaultdict(list)
+    ni = exam_of(exam, "MSI")
+    dirs = [os.path.join(cand, "WEBSITE"),
+            os.path.join(root, "Resour", "MSI%03dQue" % ni, "WEBSITE"),
+            os.path.join(root, "Resour", "MSI%03dQue" % ni)]
+    seen = set()
+    for d in dirs:
+        if not os.path.isdir(d):
+            continue
+        for _rel, p, sz, _h in walk_files(d).values():
+            key = os.path.normcase(os.path.abspath(p))
+            if key not in seen and p.lower().endswith(IMAGE_EXT):
+                seen.add(key)
+                pool[sz].append(p)
+    return pool
+
+
+def apply_internet(root, exam, cand, sps, dry, browse, txt_encoding):
+    log("\n[3] 上网题：生成要求保存的网页内容 / 图片")
+    pts = sps.get("internet", [])
+    if not pts:
+        log("  - 本卷无上网题，跳过")
+        return 0
+    pool = collect_images(root, exam, cand)
+    # 目标名 -> 期望大小
+    pics = defaultdict(lambda: {"size": None, "keys": []})
+    texts = defaultdict(list)
+    for sp in pts:
+        p = field(sp, "strPoint")
+        n1, n2, n3 = field(sp, "strNew1"), field(sp, "strNew2"), field(sp, "strNew3")
+        if p in ("WebPage_SaveCotePic", "WebPage_SaveContentPic", "WebPage_SaveFileSize") or (
+                p == "WebPage_SaveContent" and n1.lower().endswith(IMAGE_EXT)):
+            # 目标是图片的一律走"按大小匹配素材图"，绝不生成文本覆盖图片
+            if n1.startswith("\\"):
+                pics[n1]["keys"].append(p)
+                if n2.isdigit():
+                    pics[n1]["size"] = int(n2)
+        elif p == "WebPage_SaveContent":
+            for v in (n2, n3):
+                if v and not v.isdigit() and not v.startswith("\\") and "/" not in v:
+                    texts[n1].append(v)
+        elif p == "WebPage_Brows" and browse:
+            url = re.sub(r"(?i)^https?://localhost", "http://127.0.0.1", n1)
+            try:
+                import urllib.request
+                urllib.request.urlopen(url, timeout=2).read(4096)
+                log("    * 已访问 %s（留下浏览记录）" % url)
+            except Exception as e:
+                log("    ~ 无法访问 %s：%s（软件未启动模拟考场时正常）" % (url, e))
+    done = 0
+    for name, info in pics.items():
+        dst = rel_to_cand(name, cand)
+        size, src = info["size"], None
+        if size and size in pool:
+            src = pool[size][0]
+        elif size and pool:
+            nearest = min(pool, key=lambda s: abs(s - size))
+            src = pool[nearest][0]
+            log("    ~ 无 %d 字节的精确素材，改用最接近的 %d 字节（该文件大小类评分点可能失分）"
+                % (size, nearest))
+        elif pool:
+            src = next(iter(pool.values()))[0]
+        if src:
+            if not dry and os.path.exists(dst):
+                win_attr(dst, readonly=False, hidden=False)
+            safe_copy(src, dst, dry, "(期望 %s 字节, 实取 %d)" % (size or "?", os.path.getsize(src)))
+        else:
+            log("    ! 找不到可用图片素材: %s" % name)
+        done += 1
+    for name, keys in texts.items():
+        dst = rel_to_cand(name, cand)
+        text = "，".join(dict.fromkeys(keys))
+        ext = os.path.splitext(dst)[1].lower()
+        if dry:
+            log("    [预览] 生成 %s，内容: %s" % (os.path.basename(dst), text[:100]))
+        else:
+            if ext == ".docx":
+                make_min_docx(dst, text, dry)
+            else:
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                body = ("<html><body>%s</body></html>" % text) if ext in (".htm", ".html") else text
+                try:
+                    data = body.encode(txt_encoding)
+                except (UnicodeEncodeError, LookupError):
+                    data = body.encode("utf-8-sig")
+                with open(dst, "wb") as f:
+                    f.write(data)
+            log("    + %s 内容: %s (编码 %s)" % (os.path.basename(dst), text[:100], txt_encoding))
+        done += 1
+    rest = [sp for sp in pts if field(sp, "strPoint") == "WebPage_Brows"]
+    if rest:
+        log("  * WebPage_Brows（浏览页面）共 %s 分：需在软件里点【启动 IE】打开一次题目网址，"
+            "或软件开着时加 --browse" % sum(float(field(sp, "strfen", "0") or 0) for sp in rest))
+    return done
+
+
+# --------------------------------------------------------------------------- #
+# 4. 邮件题
+# --------------------------------------------------------------------------- #
+def find_attachment(root, exam, cand, name):
+    for d in (os.path.join(root, "Res"),
+              os.path.join(root, "Resour", "MSI%03dQue" % exam_of(exam, "MSI")),
+              os.path.join(root, "Resour", "MSB%03dAns" % exam_of(exam, "MSB")),
+              cand):
+        if not os.path.isdir(d):
+            continue
+        for _rel, p, _sz, _h in walk_files(d).values():
+            if os.path.basename(p).lower() == name.lower():
+                return p
+    return None
+
+
+def apply_outlook(root, exam, cand, sps, dry):
+    log("\n[4] 邮件题：落地要求保存 / 插入的附件")
+    pts = sps.get("outlook", [])
+    if not pts:
+        log("  - 本卷无邮件题，跳过")
+        return 0, []
+    done, todo = 0, []
+    for sp in pts:
+        p = field(sp, "strPoint")
+        n2, n3 = field(sp, "strNew2"), field(sp, "strNew3")
+        name = n3 if p == "RecepEmail_DownAnnex" else (n2 if p == "RecepEmail_InstAnnex" else "")
+        if name:
+            name = os.path.basename(name.replace("\\", "/"))
+            src = find_attachment(root, exam, cand, name)
+            dst = os.path.join(cand, name)
+            if src and os.path.abspath(src) != os.path.abspath(dst):
+                safe_copy(src, dst, dry, "(附件素材)")
+            elif not os.path.exists(dst):
+                if dry:
+                    log("    [预览] 生成占位附件 %s" % name)
+                else:
+                    with open(dst, "wb") as f:
+                        f.write(b"")
+                    log("    + 生成占位附件 %s（题库里无同名素材）" % name)
+            else:
+                log("    ~ 附件已存在 %s" % name)
+            done += 1
+            if p == "RecepEmail_InstAnnex":
+                # 附件文件已就位，但"作为附件发送"由仿真 Outlook 状态判定，计入未覆盖项
+                todo.append(sp)
+        else:
+            todo.append(sp)
+    score = sum(float(field(sp, "strfen", "0") or 0) for sp in todo)
+    if todo:
+        log("  * 以下 %d 项（合计 %g 分）由软件内「仿真 Outlook」状态判定，纯文件脚本无法伪造：" %
+            (len(todo), score))
+        for sp in todo:
+            tag = "（附件文件已就位，仍需发送）" if field(sp, "strPoint") == "RecepEmail_InstAnnex" else ""
+            log("      - %s %s" % (field(sp, "strDescrErr")[:90], tag))
+    return done, todo
+
+
+# --------------------------------------------------------------------------- #
+# 报告
+# --------------------------------------------------------------------------- #
+def report(root, exam, cand, sps, todo_outlook, dry):
+    docs = sum(float(field(sp, "strfen", "0") or 0) for sp in sps.get("doc", []))
+    base = sum(float(field(sp, "strfen", "0") or 0) for sp in sps.get("base", []))
+    inet = sum(float(field(sp, "strfen", "0") or 0) for sp in sps.get("internet", []))
+    out = sum(float(field(sp, "strfen", "0") or 0) for sp in sps.get("outlook", []))
+    missing = sum(float(field(sp, "strfen", "0") or 0) for sp in todo_outlook)
+    brows = sum(float(field(sp, "strfen", "0") or 0) for sp in sps.get("internet", [])
+                if field(sp, "strPoint") == "WebPage_Brows")
+    log("\n" + "=" * 66)
+    log("卷号: %s   考生文件夹: %s" % (exam_desc(exam), cand))
+    log("评分点分值: Word/Excel/PPT %g + 基本操作 %g + 上网 %g + 邮件 %g = %g 分（选择题 20 分未触碰）"
+        % (docs, base, inet, out, docs + base + inet + out))
+    log("文件级可覆盖: 约 %g 分；软件内状态项: 浏览网页 %g 分、收发邮件/通讯簿 %g 分"
+        % (docs + base + inet + out - missing - brows, brows, missing))
+    log("选择题相关文件 (UserData\\ChooseFile, PracticeInfo.xml) 全程未读取、未修改。")
+    if dry:
+        log("*** 预览模式：以上动作均未执行 ***")
+    log("=" * 66)
+
+
+def main():
+    ap = argparse.ArgumentParser(description="NCRE 一级 MS Office 模拟考场离线答题脚本")
+    ap.add_argument("--root", help="软件安装目录，默认从桌面快捷方式/ %s 推断" % DEFAULT_ROOT)
+    ap.add_argument("--wexam", help="WEXAM 根目录，默认 %s" % DEFAULT_WEXAM)
+    ap.add_argument("--candidate", help="考生文件夹，默认 WEXAM\\15300001")
+    ap.add_argument("--exam", type=int, help="指定卷号 1..72（所有题型统一；默认自动识别）")
+    ap.add_argument("--exam-map",
+                    help='按题型指定套号，如 "W=68,E=66,P=69,B=9,N=4"（W=Word E=Excel P=PPT '
+                         'B=基本操作 N=上网/邮件；可只给部分，其余自动识别）')
+    ap.add_argument("--dry-run", action="store_true", help="只预览，不写文件")
+    ap.add_argument("--no-backup", action="store_true",
+                    help="覆盖前不备份原文件（基本操作题的删除/移动/改名将无法回滚）")
+    ap.add_argument("--browse", action="store_true", help="尝试访问 localhost 页面以留下浏览记录")
+    ap.add_argument("--txt-encoding", choices=["gbk", "utf-8", "utf-8-sig"], default="gbk",
+                    help="上网题保存的 txt/html 编码（默认 gbk；判分不匹配时试 utf-8-sig）")
+    ap.add_argument("--discover", action="store_true",
+                    help="只打印自动探测到的盘符/题库/考生目录，不执行任何答题动作")
+    a = ap.parse_args()
+    if a.exam is not None and not (1 <= a.exam <= 72):
+        log("--exam 需在 1..72 之间（题库只有 72 套评分点目录）。")
+        return 2
+    user_map = {}
+    if a.exam_map:
+        try:
+            user_map = parse_exam_map(a.exam_map)
+        except (ValueError, TypeError) as e:
+            log("--exam-map 格式错误: %s" % e)
+            return 2
+        if not user_map:
+            log("--exam-map 未解析出任何题型套号。")
+            return 2
+
+    if a.discover:
+        r = a.root or find_root(None)
+        w = a.wexam or discover_wexam(r)
+        c = a.candidate
+        if not c and w:
+            c, _t = find_candidate(r or "", None, w)
+        log("自动探测结果：")
+        log("  可用盘符  : %s" % (", ".join(available_drives()) or "(无)"))
+        log("  可移动盘  : %s" % (", ".join(d for d in available_drives()
+                                          if drive_type(d) == 2) or "(无)"))
+        log("  快捷方式  : %s" % (parse_lnk_target(LNK_PATH) or "(未找到)"))
+        log("  软件目录  : %s %s" % (r or "(未找到)", "[题库有效]" if r and _valid_root(r) else ""))
+        log("  WEXAM目录 : %s" % (w or "(未找到)"))
+        log("  考生目录  : %s" % (c or "(未找到)"))
+        log("未执行任何答题动作。")
+        return 0
+
+    root = find_root(a.root)
+    if not root or not _valid_root(root):
+        log("找不到有效题库目录。请用 --root 指定软件安装目录（需含 Resour 与 XmlScorePoint，且 Resour 下有 MSW/MSE/MSP/MSB/MSI+三位编号+Que 目录）。")
+        return 2
+    cand, temp = find_candidate(root, a.candidate, a.wexam)
+    if not cand or not os.path.isdir(cand):
+        log("找不到考生文件夹。请用 --candidate 指定考生文件夹绝对路径")
+        return 2
+    log("软件目录: %s" % root)
+    log("考生目录: %s" % cand)
+    log("素材副本: %s" % (temp or "(无，用考生目录识别)"))
+
+    if a.exam:
+        exam, why = a.exam, "命令行指定"
+    else:
+        exam, why = detect_exam(root, temp, cand)
+    if not exam:
+        log("无法识别卷号：%s。可加 --exam N / --exam-map 手动指定。" % why)
+        return 3
+    if user_map:
+        base = (dict.fromkeys(EXAM_CATS, exam) if not isinstance(exam, dict)
+                else dict(exam))
+        base.update(user_map)
+        exam = base
+        why += "；--exam-map 覆盖 %s" % " ".join("%s=%d" % (k, v)
+                                                for k, v in sorted(user_map.items()))
+    log("识别卷号: %s  (%s)" % (exam_desc(exam), why))
+    sps = read_score_points(root, exam)
+    if not sps:
+        log("警告: 按 %s 找不到任何评分点 XML，仍会按题库编号写答案文件。"
+            % exam_desc(exam))
+
+    backup = None if (a.dry_run or a.no_backup) else make_backup(cand, a.dry_run)
+    if backup:
+        log("覆盖前备份: %s" % backup)
+    elif not a.dry_run and not a.no_backup:
+        log("\n已中止：没有生成可回滚的备份，未对考生文件夹做任何修改。")
+        log("请先排除上面的备份失败原因（常见于文件被 Word/考试软件占用或磁盘空间不足）。")
+        log("若确认不需要回滚，可加 --no-backup 重跑——此时基本操作题的删除/移动/改名将无法恢复。")
+        return 5
+
+    try:
+        apply_doc_answers(root, exam, cand, a.dry_run)
+        apply_base(root, exam, cand, sps, a.dry_run)
+        apply_internet(root, exam, cand, sps, a.dry_run, a.browse, a.txt_encoding)
+        _done, todo = apply_outlook(root, exam, cand, sps, a.dry_run)
+        report(root, exam, cand, sps, todo, a.dry_run)
+    except Exception as e:
+        log("\n执行中断: %s" % e)
+        return 4
+    if FAILURES:
+        log("\n⚠ 有 %d 项动作失败，相关评分点可能失分：" % len(FAILURES))
+        for f in FAILURES:
+            log("   - %s" % f)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        log("\n已中断")
+        sys.exit(130)
