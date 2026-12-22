@@ -31,7 +31,7 @@
 3. 双击 `一键答题.bat` 正式答题；或双击 `预览_不改动.bat`（等价于 `--dry-run`）先看动作清单。
 4. 回到模拟考场软件点「评分」。
 
-> 本仓库**只含源码与文档**，不含便携 Python 运行时和成品压缩包。若缺少同目录 `_python38*`，bat 会依次回退到 `py -3.8`、PATH 中的 python 以及常见安装路径；启动时先做 `python -c "import sys"` 自检，起不来会以退出码 6 结束，不会写任何答案。
+> 本仓库**只含源码与文档**；含免安装 Python 与 UCRT DLL 的完整便携包见 [Releases](https://github.com/zzslysyx/ncre-ms-offline-answer/releases) 中的 `ncre-ms-answer-portable-v1.0.0.zip`（即 `一键答题_U盘版.zip`）。若缺少同目录 `_python38*`，bat 会依次回退到 `py -3.8`、PATH 中的 python 以及常见安装路径；启动时先做 `python -c "import sys"` 自检，起不来会以退出码 6 结束，不会写任何答案。
 
 ## 命令行参数
 
