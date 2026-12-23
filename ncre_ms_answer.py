@@ -51,6 +51,9 @@ NCRE 一级 MS Office（汪老师的个人课堂 / NCREOneProject）模拟考场
     python ncre_ms_answer.py --root ... --candidate ...
     python ncre_ms_answer.py --no-backup          # 不做覆盖前全量备份
     python ncre_ms_answer.py --txt-encoding utf-8-sig   # 上网题文本改用 UTF-8 BOM
+    python ncre_ms_answer.py --target-score 60    # 控分：故意放弃部分得分点，使操作题预计得分不超过 60
+                                                  #（可放弃单元：整题型 Word/Excel/PPT、单条基本操作、
+                                                  # 单条上网题保存；软件内状态项本就不可文件覆盖）
 
 执行前默认把整个考生文件夹全量备份到 WEXAM\\_答案备份_<时间戳>（不在考生目录内），
 可完整回滚基本操作题的删除/移动/重命名；备份失败即中止，不对考生文件夹做任何修改。
@@ -447,6 +450,143 @@ def exam_desc(exam):
                                for k in EXAM_CATS if exam.get(k))
 
 
+def _outlook_uncoverable(sps):
+    """与 apply_outlook 一致的“软件内状态项”判定：需要仿真 Outlook 状态，文件脚本拿不到。"""
+    todo = []
+    for sp in sps.get("outlook", []):
+        p = field(sp, "strPoint")
+        n2, n3 = field(sp, "strNew2"), field(sp, "strNew3")
+        name = n3 if p == "RecepEmail_DownAnnex" else (n2 if p == "RecepEmail_InstAnnex" else "")
+        if not name or p == "RecepEmail_InstAnnex":
+            todo.append(sp)
+    return todo
+
+
+def _inet_key(sp):
+    """上网题评分点归属的目标文件键（同一目标文件的多个评分点视为一个控分单元）。"""
+    return os.path.normcase(field(sp, "strNew1").replace("/", "\\"))
+
+
+def build_score_units(sps):
+    """列出可控分单元：整题型(Word/Excel/PPT)、单条基本操作、单条上网题目标文件。
+
+    这些单元都可以“整块不做”：不复制该题型成品 / 不执行该条基本操作并还原 /
+    不保存该上网文件。软件内状态项（浏览网页、收发邮件状态）本就算在不可得里，
+    不在可控单元内。
+    """
+    units = []
+    cat_map = (("AWord", "MSW"), ("AExcel", "MSE"), ("APPT", "MSP"))
+    cat_sum = defaultdict(float)
+    for sp in sps.get("doc", []):
+        fn = sp.get("_file", "")
+        for pref, cat in cat_map:
+            if fn.startswith(pref):
+                cat_sum[cat] += float(field(sp, "strfen", "0") or 0)
+                break
+    names = {"MSW": "字处理题(Word)", "MSE": "电子表格题(Excel)", "MSP": "演示文稿题(PPT)"}
+    for cat in ("MSW", "MSE", "MSP"):
+        s = round(cat_sum.get(cat, 0.0), 2)
+        if s > 0:
+            units.append({"id": "doc:" + cat, "kind": "doc", "cat": cat,
+                          "label": names[cat], "score": s})
+    for i, sp in enumerate(sps.get("base", [])):
+        s = round(float(field(sp, "strfen", "0") or 0), 2)
+        if s > 0:
+            desc = (field(sp, "strDescrErr") or field(sp, "strKey"))[:46]
+            units.append({"id": "base:%d" % i, "kind": "base", "idx": i,
+                          "label": "基本操作·%s" % desc, "score": s})
+    groups, order = {}, []
+    for sp in sps.get("internet", []):
+        if field(sp, "strPoint") == "WebPage_Brows":
+            continue
+        s = round(float(field(sp, "strfen", "0") or 0), 2)
+        if s <= 0:
+            continue
+        key = _inet_key(sp)
+        if key not in groups:
+            groups[key] = {"id": "inet:" + key, "kind": "inet", "key": key,
+                           "label": "上网题·保存 %s" % os.path.basename(key),
+                           "score": 0.0}
+            order.append(key)
+        groups[key]["score"] = round(groups[key]["score"] + s, 2)
+    for key in order:
+        units.append(groups[key])
+    return units
+
+
+def plan_score_control(sps, target):
+    """按目标操作题总分挑出要放弃的得分单元（子集和：放弃总分 >= 需要扣的分且尽量小）。
+
+    返回 plan 字典；predicted 为预计操作题得分（不含选择题 20 分）。
+    """
+    full = 0.0
+    for cat in ("doc", "base", "internet", "outlook"):
+        full += sum(float(field(sp, "strfen", "0") or 0) for sp in sps.get(cat, []))
+    full = round(full, 2)
+    brows = round(sum(float(field(sp, "strfen", "0") or 0)
+                      for sp in sps.get("internet", [])
+                      if field(sp, "strPoint") == "WebPage_Brows"), 2)
+    state = round(sum(float(field(sp, "strfen", "0") or 0)
+                      for sp in _outlook_uncoverable(sps)), 2)
+    baseline = round(full - state - brows, 2)
+    units = build_score_units(sps)
+    plan = {"target": target, "full": full, "state": state, "brows": brows,
+            "baseline": baseline, "units": units, "skipped": [], "drop": 0.0,
+            "predicted": baseline,
+            "skip": {"doc": set(), "base": set(), "inet": set()}, "note": ""}
+    if target < 0:
+        plan["note"] = "目标分为负，按 0 处理"
+        target = 0
+        plan["target"] = 0
+    if target >= baseline - 1e-9:
+        plan["note"] = ("目标分不低于文件级可得分上限 %g，不放弃任何得分点" % baseline
+                        if target > baseline + 1e-9 else "目标分等于可得分上限，不放弃得分点")
+        return plan
+    need = int(round((baseline - target) * 10))
+    dp = {0: []}
+    for idx, u in enumerate(units):
+        w = int(round(u["score"] * 10))
+        if w <= 0:
+            continue
+        nd = dict(dp)
+        for s, sel in dp.items():
+            ns = s + w
+            if ns not in nd:
+                nd[ns] = sel + [idx]
+        dp = nd
+    cands = [(s, sel) for s, sel in dp.items() if s >= need]
+    if cands:
+        best_s, sel = min(cands, key=lambda x: (x[0], len(x[1])))
+    else:
+        best_s, sel = max(dp.items(), key=lambda x: x[0])
+        plan["note"] = "可控得分点不足以压到目标分，已放弃全部可控得分点"
+    plan["skipped"] = [units[i] for i in sel]
+    plan["drop"] = round(best_s / 10.0, 2)
+    plan["predicted"] = round(baseline - plan["drop"], 2)
+    for u in plan["skipped"]:
+        if u["kind"] == "doc":
+            plan["skip"]["doc"].add(u["cat"])
+        elif u["kind"] == "base":
+            plan["skip"]["base"].add(u["idx"])
+        elif u["kind"] == "inet":
+            plan["skip"]["inet"].add(u["key"])
+    return plan
+
+
+def log_score_plan(plan):
+    log("控分目标: %g 分（操作题部分，不含选择题 20 分）" % plan["target"])
+    log("  当前卷评分点合计 %g 分；其中软件内状态项 %g 分、浏览网页 %g 分本就无法文件覆盖，"
+        "文件级可得分上限 %g 分" % (plan["full"], plan["state"], plan["brows"], plan["baseline"]))
+    if plan["skipped"]:
+        log("  控分方案: 主动放弃 %g 分 -> 预计操作题得分 %g 分" % (plan["drop"], plan["predicted"]))
+        for u in plan["skipped"]:
+            log("      - 放弃 %g 分：%s" % (u["score"], u["label"]))
+    else:
+        log("  控分方案: 不放弃得分点 -> 预计操作题得分 %g 分" % plan["predicted"])
+    if plan["note"]:
+        log("  说明: %s" % plan["note"])
+
+
 def rel_to_cand(raw, cand):
     """把评分点里的 '\\XXX\\YYY' 或 '\\WEXAM\\15300001\\XXX' 转成绝对路径。"""
     s = (raw or "").strip().strip('"').replace("/", "\\").lstrip("\\")
@@ -472,6 +612,92 @@ def win_attr(path, readonly=None, hidden=None, archive=None):
             continue
         cur = (cur | flag) if val else (cur & ~flag)
     k.SetFileAttributesW(ctypes.c_wchar_p(path), ctypes.c_uint32(cur))
+
+
+def get_file_attr(path):
+    """读取 Windows 文件属性原始值（失败返回 0xFFFFFFFF）。"""
+    if os.name != "nt":
+        return 0xFFFFFFFF
+    try:
+        k = ctypes.windll.kernel32
+        k.GetFileAttributesW.restype = ctypes.c_uint32
+        k.GetFileAttributesW.argtypes = [ctypes.c_wchar_p]
+        return int(k.GetFileAttributesW(path))
+    except Exception:
+        return 0xFFFFFFFF
+
+
+def capture_path(path):
+    """记录路径现状（不存在/文件内容+属性/目录树），供控分跳过基本操作后还原。"""
+    if not os.path.exists(path):
+        return ("missing",)
+    if os.path.isfile(path):
+        with open(path, "rb") as f:
+            data = f.read()
+        return ("file", data, get_file_attr(path))
+    entries = []
+    for root, dirs, files in os.walk(path):
+        for d in dirs:
+            entries.append(("d", os.path.relpath(os.path.join(root, d), path), b"", 0))
+        for fn in files:
+            p = os.path.join(root, fn)
+            with open(p, "rb") as f:
+                data = f.read()
+            entries.append(("f", os.path.relpath(p, path), data, get_file_attr(p)))
+    return ("dir", entries)
+
+
+def _rmtree_force(path):
+    def _onerr(func, p, _exc):
+        try:
+            win_attr(p, readonly=False, hidden=False)
+            func(p)
+        except Exception:
+            pass
+    shutil.rmtree(path, onerror=_onerr)
+
+
+def restore_path(path, snap):
+    """把路径还原成 capture_path 记录的状态（控分用）。"""
+    if os.path.isdir(path) and not os.path.islink(path):
+        win_attr(path, readonly=False, hidden=False)
+        _rmtree_force(path)
+    elif os.path.exists(path):
+        win_attr(path, readonly=False, hidden=False)
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+    if not snap or snap[0] == "missing":
+        return
+    if snap[0] == "file":
+        parent = os.path.dirname(path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(snap[1])
+        if snap[2] not in (0xFFFFFFFF, None):
+            try:
+                ctypes.windll.kernel32.SetFileAttributesW(
+                    ctypes.c_wchar_p(path), ctypes.c_uint32(snap[2]))
+            except Exception:
+                pass
+        return
+    os.makedirs(path, exist_ok=True)
+    for kind, rel, data, attr in snap[1]:
+        p = os.path.join(path, rel)
+        if kind == "d":
+            os.makedirs(p, exist_ok=True)
+        else:
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "wb") as f:
+                f.write(data)
+            if attr not in (0xFFFFFFFF, None):
+                try:
+                    ctypes.windll.kernel32.SetFileAttributesW(
+                        ctypes.c_wchar_p(p), ctypes.c_uint32(attr))
+                except Exception:
+                    pass
 
 
 def safe_copy(src, dst, dry, note=""):
@@ -667,10 +893,14 @@ def detect_exam(root, temp_dir, cand):
 # --------------------------------------------------------------------------- #
 # 1. Word / Excel / PPT 成品答案
 # --------------------------------------------------------------------------- #
-def apply_doc_answers(root, exam, cand, dry):
+def apply_doc_answers(root, exam, cand, dry, skip_cats=None):
     log("\n[1] 字处理 / 电子表格 / 演示文稿：写入标准答案文件")
+    skip_cats = skip_cats or set()
     total = 0
     for cat in ("MSW", "MSE", "MSP"):
+        if cat in skip_cats:
+            log("  - %s：按控分方案跳过（不写入答案）" % CAT_NAME[cat])
+            continue
         n = exam_of(exam, cat)
         ans = os.path.join(root, "Resour", "%s%03dAns" % (cat, n))
         if not os.path.isdir(ans):
@@ -691,18 +921,37 @@ def apply_doc_answers(root, exam, cand, dry):
 # --------------------------------------------------------------------------- #
 # 2. 基本操作题
 # --------------------------------------------------------------------------- #
-def apply_base(root, exam, cand, sps, dry):
+def apply_base(root, exam, cand, sps, dry, skip_idx=None):
     log("\n[2] 基本操作题：按 ABase 评分点执行文件操作")
     pts = sps.get("base", [])
+    skip_idx = set(skip_idx or ())
     if not pts:
         log("  - 本卷无基本操作题（新版真题已取消），跳过")
         return 0
     done = 0
+    # 控分跳过的基本操作：先记录涉及路径的原状，全部对齐后还原，避免被答案树
+    # 对齐（复制 Ans 文件 / 清理 Que 多余文件）把跳过的得分点又“补”回来。
+    snaps = []
+    if skip_idx and not dry:
+        for i, sp in enumerate(pts):
+            if i not in skip_idx:
+                continue
+            for key in ("strOld", "strNow"):
+                raw = sp.get(key, "")
+                if not raw:
+                    continue
+                p = rel_to_cand(raw, cand)
+                if not any(os.path.normcase(p) == os.path.normcase(x) for x, _s in snaps):
+                    snaps.append((p, capture_path(p)))
 
     def yes(v):
         return v.strip().startswith("是")
 
-    for sp in pts:
+    for i, sp in enumerate(pts):
+        if i in skip_idx:
+            log("    ~ [控分] 跳过 %s：%s" % (field(sp, "strKey"),
+                                             (field(sp, "strDescrErr") or "")[:50]))
+            continue
         key = field(sp, "strKey")
         old = rel_to_cand(sp.get("strOld", ""), cand)
         now = rel_to_cand(sp.get("strNow", ""), cand)
@@ -791,9 +1040,11 @@ def apply_base(root, exam, cand, sps, dry):
                             win_attr(p, readonly=False, hidden=False)
                             os.remove(p)
                         log("    - 清理（答案树中不存在）%s" % rel)
-    # 对齐后重新落实属性（复制会清掉只读位）
+    # 对齐后重新落实属性（复制会清掉只读位）；控分跳过的那条不再落实
     if not dry:
-        for sp in pts:
+        for i, sp in enumerate(pts):
+            if i in skip_idx:
+                continue
             if field(sp, "strKey") == "Base_Shezsx":
                 now = rel_to_cand(sp.get("strNow", ""), cand)
                 r, h, a = field(sp, "strNew1"), field(sp, "strNew2"), field(sp, "strNew3")
@@ -802,6 +1053,16 @@ def apply_base(root, exam, cand, sps, dry):
                              hidden=True if yes(h) else (False if h else None),
                              archive=False if a.strip().startswith("否") else
                                      (True if a.strip().startswith("是") else None))
+    if skip_idx:
+        if dry:
+            log("    [预览] 控分跳过的 %d 条基本操作将在对齐后还原为原状" % len(skip_idx))
+        elif snaps:
+            for p, s in reversed(snaps):
+                try:
+                    restore_path(p, s)
+                except Exception as e:
+                    fail("控分还原 %s 失败: %s" % (os.path.relpath(p, cand), e))
+            log("    ~ [控分] 已将 %d 条跳过的基本操作还原为原状" % len(skip_idx))
     return done
 
 
@@ -872,12 +1133,22 @@ def collect_images(root, exam, cand):
     return pool
 
 
-def apply_internet(root, exam, cand, sps, dry, browse, txt_encoding):
+def apply_internet(root, exam, cand, sps, dry, browse, txt_encoding, skip_keys=None):
     log("\n[3] 上网题：生成要求保存的网页内容 / 图片")
     pts = sps.get("internet", [])
     if not pts:
         log("  - 本卷无上网题，跳过")
         return 0
+    skip_keys = skip_keys or set()
+    if skip_keys:
+        kept = []
+        for sp in pts:
+            if field(sp, "strPoint") != "WebPage_Brows" and _inet_key(sp) in skip_keys:
+                log("    ~ [控分] 跳过保存 %s（%s 分）" %
+                    (os.path.basename(_inet_key(sp)), field(sp, "strfen", "0")))
+                continue
+            kept.append(sp)
+        pts = kept
     pool = collect_images(root, exam, cand)
     # 目标名 -> 期望大小
     pics = defaultdict(lambda: {"size": None, "keys": []})
@@ -1012,7 +1283,7 @@ def apply_outlook(root, exam, cand, sps, dry):
 # --------------------------------------------------------------------------- #
 # 报告
 # --------------------------------------------------------------------------- #
-def report(root, exam, cand, sps, todo_outlook, dry):
+def report(root, exam, cand, sps, todo_outlook, dry, plan=None):
     docs = sum(float(field(sp, "strfen", "0") or 0) for sp in sps.get("doc", []))
     base = sum(float(field(sp, "strfen", "0") or 0) for sp in sps.get("base", []))
     inet = sum(float(field(sp, "strfen", "0") or 0) for sp in sps.get("internet", []))
@@ -1026,6 +1297,16 @@ def report(root, exam, cand, sps, todo_outlook, dry):
         % (docs, base, inet, out, docs + base + inet + out))
     log("文件级可覆盖: 约 %g 分；软件内状态项: 浏览网页 %g 分、收发邮件/通讯簿 %g 分"
         % (docs + base + inet + out - missing - brows, brows, missing))
+    if plan:
+        if plan["skipped"]:
+            log("控分: 目标 %g 分，已主动放弃 %g 分（%s）-> 预计操作题得分 %g 分"
+                % (plan["target"], plan["drop"],
+                   "；".join(u["label"] for u in plan["skipped"]), plan["predicted"]))
+        else:
+            log("控分: 目标 %g 分，未放弃任何得分点 -> 预计操作题得分 %g 分"
+                % (plan["target"], plan["predicted"]))
+        if plan["note"]:
+            log("控分说明: %s" % plan["note"])
     log("选择题相关文件 (UserData\\ChooseFile, PracticeInfo.xml) 全程未读取、未修改。")
     if dry:
         log("*** 预览模式：以上动作均未执行 ***")
@@ -1041,6 +1322,9 @@ def main():
     ap.add_argument("--exam-map",
                     help='按题型指定套号，如 "W=68,E=66,P=69,B=9,N=4"（W=Word E=Excel P=PPT '
                          'B=基本操作 N=上网/邮件；可只给部分，其余自动识别）')
+    ap.add_argument("--target-score", type=float, metavar="S",
+                    help="控分：目标操作题总分（0..100，不含选择题 20 分）。脚本故意放弃部分得分单元"
+                         "（整题型/单条基本操作/单条上网题保存），使预计得分不超过 S 且尽量接近 S")
     ap.add_argument("--dry-run", action="store_true", help="只预览，不写文件")
     ap.add_argument("--no-backup", action="store_true",
                     help="覆盖前不备份原文件（基本操作题的删除/移动/改名将无法回滚）")
@@ -1052,6 +1336,9 @@ def main():
     a = ap.parse_args()
     if a.exam is not None and not (1 <= a.exam <= 72):
         log("--exam 需在 1..72 之间（题库只有 72 套评分点目录）。")
+        return 2
+    if a.target_score is not None and not (0 <= a.target_score <= 100):
+        log("--target-score 需在 0..100 之间（操作题部分，不含选择题 20 分）。")
         return 2
     user_map = {}
     if a.exam_map:
@@ -1113,6 +1400,15 @@ def main():
         log("警告: 按 %s 找不到任何评分点 XML，仍会按题库编号写答案文件。"
             % exam_desc(exam))
 
+    plan = None
+    if a.target_score is not None:
+        if not sps:
+            log("控分: 当前卷找不到评分点 XML，无法计算分值，已忽略 --target-score。")
+        else:
+            plan = plan_score_control(sps, a.target_score)
+            log_score_plan(plan)
+    skip = plan["skip"] if plan else {"doc": set(), "base": set(), "inet": set()}
+
     backup = None if (a.dry_run or a.no_backup) else make_backup(cand, a.dry_run)
     if backup:
         log("覆盖前备份: %s" % backup)
@@ -1123,11 +1419,11 @@ def main():
         return 5
 
     try:
-        apply_doc_answers(root, exam, cand, a.dry_run)
-        apply_base(root, exam, cand, sps, a.dry_run)
-        apply_internet(root, exam, cand, sps, a.dry_run, a.browse, a.txt_encoding)
+        apply_doc_answers(root, exam, cand, a.dry_run, skip["doc"])
+        apply_base(root, exam, cand, sps, a.dry_run, skip["base"])
+        apply_internet(root, exam, cand, sps, a.dry_run, a.browse, a.txt_encoding, skip["inet"])
         _done, todo = apply_outlook(root, exam, cand, sps, a.dry_run)
-        report(root, exam, cand, sps, todo, a.dry_run)
+        report(root, exam, cand, sps, todo, a.dry_run, plan)
     except Exception as e:
         log("\n执行中断: %s" % e)
         return 4
