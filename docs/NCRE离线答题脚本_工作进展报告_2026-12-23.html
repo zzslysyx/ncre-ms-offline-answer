@@ -69,7 +69,7 @@
   <div class="grid">
     <div class="stat"><b>17/17</b><span>已知问题闭环（F1–F9 九项 + N1–N8 八项）= 100%</span></div>
     <div class="stat"><b>8/8</b><span>本轮代码修复完成率 = 100%</span></div>
-    <div class="stat"><b>30/30</b><span>单元测试通过（3 个测试文件）</span></div>
+    <div class="stat"><b>30/30</b><span>单元测试通过（4 个测试脚本）</span></div>
     <div class="stat"><b>11/11</b><span>真实数据回归检查项通过</span></div>
     <div class="stat"><b>25,527/25,527</b><span>控分方案扫描 0 违例</span></div>
     <div class="stat"><b>5+4</b><span>5 个脚本副本、4 个压缩包 100% 一致</span></div>
@@ -82,6 +82,7 @@
     <tr><td>单元测试</td><td>100%（30 用例）</td><td><code>tests/test_ncre_ms_answer.py</code>，Python 3.12 与便携 3.8 x64 均 <code>OK</code></td></tr>
     <tr><td>真实数据回归</td><td>100%（11 项）</td><td><code>tests/regression_realdata.py</code> 输出「真实回归通过」</td></tr>
     <tr><td>控分不变量</td><td>100%（25,527 方案）</td><td><code>tests/regression_score_sweep.py</code>：「127 组合 × 201 目标分，违例 0」</td></tr>
+    <tr><td>换卷回归</td><td>100%（10/10 套）</td><td><code>tests/regression_multi_exam.py</code>：第 1–10 套含上网题卷全部通过</td></tr>
     <tr><td>版本同步</td><td>100%</td><td>5 处脚本 <code>d749c73b023998a4</code>；4 个 zip <code>87decd992d4e591b</code>，2187 项</td></tr>
     <tr><td>GitHub 同步</td><td>100%</td><td><code>origin/main</code> = <code>193a320e8f645709ae2fdfcf65c5f27a45e8dd2e</code></td></tr>
     <tr><td>Release 附件</td><td>100%（已完成）</td><td>唯一资产 <code>ncre-ms-answer-portable-v1.0.0.zip</code>，23,608,103 B，服务端 digest <code>sha256:87decd99…8e24e4</code> 与本地一致</td></tr>
@@ -111,8 +112,8 @@
     <tr><th>优先级</th><th>事项</th><th>依赖条件</th><th>预计完成</th></tr>
     <tr><td><span class="tag ok">已闭环</span></td><td>更新 Release <code>v1.0.0</code> 附件为新 zip（<code>87decd992d4e591b</code>，23,608,103 B）</td><td>已通过 <code>gh</code> CLI 上传并删除误传资产；服务端 digest 与本地一致（2026-12-23 完成）</td><td>2026-12-23</td></tr>
     <tr><td><span class="tag warn">P2</span></td><td>选择题端到端实测复验（交卷分值是否仍为 N 题 = N 分）</td><td>需图形界面、模拟考场登录、可还原的考生状态</td><td>2026-12-24</td></tr>
-    <tr><td><span class="tag warn">P3</span></td><td>把本轮 N1–N8 与测试结论补进 <code>docs/</code> 完整总结报告</td><td>无（仅文档）</td><td>2026-12-24</td></tr>
-    <tr><td><span class="tag warn">P3</span></td><td>换卷抽样回归（至少 3 套含上网题的卷）验证 N3/N4 泛化</td><td>需另有多套卷的考生素材</td><td>2026-12-25</td></tr>
+    <tr><td><span class="tag ok">已闭环</span></td><td>把本轮 N1–N8 与测试结论补进 <code>docs/</code> 完整总结报告</td><td>已新增第十一节并更新 3.2/3.3 历史口径说明（提交 <code>ad47bbe</code>）</td><td>2026-12-23</td></tr>
+    <tr><td><span class="tag ok">已闭环</span></td><td>换卷抽样回归（至少 3 套含上网题的卷）验证 N3/N4 泛化</td><td>已扩展为第 1–10 套全量：<code>tests/regression_multi_exam.py</code>，10/10 通过</td><td>2026-12-23</td></tr>
   </table>
 </section>
 
@@ -121,8 +122,8 @@
   <table>
     <tr><th>日期</th><th>执行动作</th><th>责任人</th><th>交付物</th></tr>
     <tr><td>2026-12-23（已完成）</td><td>N1–N8 修复 → 单测/真实回归/控分扫描 → 提交 <code>193a320</code> → 推送 main → 远程对象哈希比对 → 远端克隆跑测</td><td>本人（开发与验证）</td><td>提交记录、测试脚本、本报告</td></tr>
-    <tr><td>2026-12-24</td><td><code>docs/</code> 报告补章节；选择题端到端实测（备份—实测—还原）。Release 附件已于 12-23 完成替换并通过 digest 校验</td><td>本人执行，用户提供登录操作</td><td>更新后的完整总结报告、实测记录</td></tr>
-    <tr><td>2026-12-25</td><td>换卷抽样：3 套含上网题卷跑 <code>--dry-run</code> 与临时副本实写，核对取图/正文是否正确</td><td>本人</td><td>换卷回归记录（追加进 <code>tests/</code> 说明或报告）</td></tr>
+    <tr><td>2026-12-24</td><td>选择题端到端实测复验（备份—实测—还原）。其余待办均已于 12-23 闭环：Release 附件（digest 一致）、完整总结报告第十一节、换卷回归 10/10（提交 <code>ad47bbe</code>）</td><td>本人执行，用户提供登录操作</td><td>实测记录</td></tr>
+    <tr><td>2026-12-25</td><td>（换卷回归已提前于 12-23 完成 10/10，可改为观察项）收集实际使用中出现的告警日志并回访</td><td>本人</td><td>告警回访记录</td></tr>
   </table>
 </section>
 
