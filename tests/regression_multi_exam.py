@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""换卷抽样回归：用题库 Que 目录初始化多套临时考生卷，逐套真实跑一遍。
+r"""换卷抽样回归：用题库 Que 目录初始化多套临时考生卷，逐套真实跑一遍。
 
 目的：验证 N3（按文件名取图）/ N4（按网页正文存文）在换卷后仍然成立，
 而不是只在当前 MSW55/.../MSI5 组合卷上凑巧通过。
@@ -13,20 +13,24 @@
      上网文本包含全部关键字、退出码为 0。
 
 运行： python tests/regression_multi_exam.py [套号...]
+题库根目录默认 G:\计算机\MS，可用环境变量 NCRE_MS_ROOT 覆盖；目录不存在时打印 SKIP 并退出 0。
 """
 
+import html
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import ncre_ms_answer as ncre   # noqa: E402
 
 PY = os.path.join(os.path.dirname(HERE), "ncre_ms_answer.py")
-ROOT = r"G:\计算机\MS"
+# 题库根目录可用环境变量覆盖，默认本机路径；其它机器上设 NCRE_MS_ROOT 即可运行
+ROOT = os.environ.get("NCRE_MS_ROOT", r"G:\计算机\MS")
 DEFAULT_SETS = (1, 3, 7)
 IMAGE_EXT = ncre.IMAGE_EXT
 
@@ -90,16 +94,17 @@ def check_exam(n):
             if n1.lower().endswith(IMAGE_EXT):
                 same = os.path.join(ROOT, "Resour", "MSI%03dQue" % n, "WEBSITE",
                                     "images", os.path.basename(n1).lower())
-                if os.path.isfile(same) and open(dst, "rb").read() != open(same, "rb").read():
-                    fails.append("图片内容与同名素材不一致 %s" % n1)
+                if os.path.isfile(same):
+                    with open(dst, "rb") as f_dst, open(same, "rb") as f_same:
+                        if f_dst.read() != f_same.read():
+                            fails.append("图片内容与同名素材不一致 %s" % n1)
             else:
-                raw = open(dst, "rb").read()
+                with open(dst, "rb") as f:
+                    raw = f.read()
                 if dst.lower().endswith(".docx"):
                     # docx 是 zip 容器：正文在 word/document.xml，不能直接按文本解码
-                    import html as _html
-                    import zipfile
                     with zipfile.ZipFile(dst) as z:
-                        text = _html.unescape(z.read("word/document.xml").decode("utf-8"))
+                        text = html.unescape(z.read("word/document.xml").decode("utf-8"))
                 else:
                     text = ""
                     for enc in ("gbk", "utf-8-sig"):
