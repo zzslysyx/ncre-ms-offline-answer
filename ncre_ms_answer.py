@@ -75,6 +75,8 @@ NCRE 一级 MS Office（汪老师的个人课堂 / NCREOneProject）模拟考场
                                                   # 在已选题型内部决定选择题作答几题（0..20），并放弃部分
                                                   # 得分单元（整题型/单条基本操作/单条上网题保存），
                                                   # 使预计总分不超过 S 且尽量接近 S
+                                                  # 注：选择题每题 1 分；已交卷实测 20/20=20 分、
+                                                  # 10/20=10 分（未作答不扣分），预计分可按线性计分
     python ncre_ms_answer.py --no-choice          # 不自动作答选择题（只写操作题文件）
     python ncre_ms_answer.py --choice-only        # 只监听并自动点选选择题，不写操作题文件
 
@@ -870,26 +872,58 @@ def safe_copy(src, dst, dry, note=""):
         return False
 
 
+def _copytree_into(src, dst):
+    """把 src 的内容复制进已存在的 dst（兼容没有 dirs_exist_ok 的 Python 3.7）。"""
+    for name in os.listdir(src):
+        s, d = os.path.join(src, name), os.path.join(dst, name)
+        if os.path.isdir(s):
+            os.mkdir(d)
+            _copytree_into(s, d)
+        else:
+            shutil.copy2(s, d)
+    shutil.copystat(src, dst)
+
+
 def make_backup(cand, dry):
-    """全量备份考生文件夹到 WEXAM\\_答案备份_<时间戳>。
+    """全量备份考生文件夹到 WEXAM\\_答案备份_<时间戳>[_序号]。
 
     全量而非按需备份：基本操作题含删除/移动/重命名，只备份被覆盖文件无法回滚。
     备份目录位于考生文件夹之外，不会干扰评分。
-    失败时清掉写了一半的备份目录并返回 None，由调用方中止——没有可回滚的副本
+
+    名字先用 os.mkdir 原子占住，同一秒内再次备份（或两份面板并发）只会拿到带
+    序号的新名字；因此失败清理时删除的一定是「本次新建」的目录，绝不会误删
+    上一次已经做好的备份。失败返回 None，由调用方中止——没有可回滚的副本
     就不能执行破坏性操作。
     """
     if dry:
         return None
-    dest = os.path.join(os.path.dirname(cand), "_答案备份_" +
-                        datetime.datetime.now().strftime("%Y%m%d_%H%M%S"))
-    try:
-        shutil.copytree(cand, dest)
-        return dest
-    except Exception as e:
-        if os.path.isdir(dest):
-            shutil.rmtree(dest, ignore_errors=True)
-        log("全量备份失败: %s" % e)
-        return None
+    parent = os.path.dirname(cand)
+    stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    for i in range(1000):
+        dest = os.path.join(parent, "_答案备份_%s%s"
+                            % (stamp, "" if i == 0 else "_%03d" % i))
+        try:
+            os.mkdir(dest)
+        except FileExistsError:
+            continue
+        except Exception as e:
+            log("全量备份失败: 无法创建备份目录 %s: %s" % (dest, e))
+            return None
+        try:
+            if sys.version_info >= (3, 8):
+                shutil.copytree(cand, dest, dirs_exist_ok=True)
+            else:
+                _copytree_into(cand, dest)
+            return dest
+        except Exception as e:
+            try:
+                _rmtree_force(dest)
+            except Exception:
+                pass
+            log("全量备份失败: %s（已清理本次新建的备份目录，未影响其它备份）" % e)
+            return None
+    log("全量备份失败: 同一秒内备份目录重名过多，请稍后重试。")
+    return None
 
 
 # --------------------------------------------------------------------------- #
@@ -1825,6 +1859,8 @@ def _solve_choice(win, bank, by_title, alt, limit, log):
     for attempt in range(1, 4):
         if STOP_EVENT.is_set():
             log("  已收到停止请求，中断选择题自动作答（可回到软件手动完成或重新运行）。")
+            last["cancelled"] = True
+            last["reason"] = "用户停止"
             return last
         if limit > 0:
             log("选择题自动点选：第 %d 轮（计划作答前 %d 题，其余留空）..." % (attempt, limit))
@@ -1833,6 +1869,8 @@ def _solve_choice(win, bank, by_title, alt, limit, log):
             st = {"answered": 0, "unknown": []}
         if STOP_EVENT.is_set():
             last["answered"] = st.get("answered", 0)
+            last["cancelled"] = True
+            last["reason"] = "用户停止"
             log("  已收到停止请求，不再点「结束选择题」，交回人工处理。")
             return last
         last["rounds"] = attempt
@@ -1864,6 +1902,14 @@ def _solve_choice(win, bank, by_title, alt, limit, log):
         expect_blank = max(0, tq - limit)
         log("  作答进度确认框：共 %d 题，未作答 %d 题（应留空 %d 题）" % (tq, n, expect_blank))
         if n <= expect_blank:
+            actu = max(0, tq - n)
+            mismatch = None
+            if actu != limit:
+                # 卷面上原本已有更多作答（例如上一轮答过 20 题、这轮计划 19 题）：
+                # 脚本只能补点、不能清除已选项，实际分数会高于控分计划，必须显式告警。
+                mismatch = ("卷面已作答 %d 题，与计划 %d 题不符（多答 %d 题），"
+                            "预计总分可能偏高，需人工处理" % (actu, limit, actu - limit))
+                log("  警告: %s" % mismatch)
             btn = info["buttons"].get("确定")
             if btn:
                 _click_hwnd(btn)
@@ -1873,10 +1919,11 @@ def _solve_choice(win, bank, by_title, alt, limit, log):
                     break
                 time.sleep(0.2)
             ok = not _is_visible(win)
-            actu = max(0, tq - n)
             log("选择题自动作答完成：实际已作答 %d/%d 题，未作答 %d 题（预计选择题 %d 分）。"
                 % (actu, tq, n, actu))
             last.update({"ok": ok, "answered": actu, "unans": n})
+            if mismatch:
+                last["mismatch"] = mismatch
             return last
         if attempt < 3:
             log("  本轮有 %d 题点击未生效（多于应留空），点「取消」重试..." % (n - expect_blank))
@@ -1900,7 +1947,10 @@ def _solve_choice(win, bank, by_title, alt, limit, log):
             time.sleep(0.2)
         ok = not _is_visible(win)
         actu = max(0, tq - n)
-        last.update({"ok": ok, "answered": actu, "unans": n})
+        mismatch = ("计划作答 %d 题，实际仅作答 %d 题（少 %d 题），预计总分可能偏低，需人工处理"
+                    % (limit, actu, limit - actu))
+        log("  警告: %s" % mismatch)
+        last.update({"ok": ok, "answered": actu, "unans": n, "mismatch": mismatch})
         return last
     return last
 
@@ -1945,6 +1995,11 @@ def watch_choice(root, limit=20, timeout=0, log=log):
     except Exception as e:
         log("选择题自动作答出错: %s" % e)
         return {"ok": False, "reason": str(e)}
+    # 兜底：只要点了「停止」且未完成，就统一按取消处理（rc=130），不是失败
+    if STOP_EVENT.is_set() and not res.get("ok"):
+        res = dict(res)
+        res.setdefault("cancelled", True)
+        res.setdefault("reason", "用户停止")
     return res
 
 
@@ -2090,12 +2145,15 @@ def main(argv=None):
             log("选择题题库: 只读加载 %d 条；预览模式不监听、不点选。" % len(bank_n))
             return 0 if bank_n else 1
         res = watch_choice(root, 20, a.choice_timeout)
-        if res.get("ok"):
-            return 0
         if res.get("cancelled"):
             log("已停止选择题监听。")
             return 130
-        log("选择题未完成: %s" % res.get("reason", "unknown"))
+        if res.get("mismatch"):
+            log("⚠ 选择题作答与计划不一致: %s" % res["mismatch"])
+            log("  交卷后得分可能偏离预期，需人工处理。")
+        if res.get("ok") and not res.get("mismatch"):
+            return 0
+        log("选择题未完成: %s" % (res.get("reason") or res.get("mismatch") or "unknown"))
         return 1
     cand, temp = find_candidate(root, a.candidate, a.wexam)
     if not cand or not os.path.isdir(cand):
@@ -2175,6 +2233,10 @@ def main(argv=None):
                 if res.get("cancelled"):
                     log("已停止选择题监听（之后可用 --choice-only 只补做选择题）。")
                     return 130
+                if res.get("mismatch"):
+                    log("⚠ 选择题作答与控分计划不一致: %s" % res["mismatch"])
+                    log("  预计总分会偏离所填目标；如需精确控分，请还原备份后重新开考或人工处理。")
+                    FAILURES.append("选择题实际作答与控分计划不一致: %s" % res["mismatch"])
                 if not res.get("ok"):
                     FAILURES.append("选择题自动作答未完成: %s" % (res.get("reason") or "未知原因"))
     except Exception as e:
@@ -2191,17 +2253,64 @@ def main(argv=None):
 # ============================================================================
 # 简易图形界面（tkinter；便携 Python 已内置）
 # ============================================================================
+_GUI_MUTEX_HANDLE = None
+
+
+def _gui_alert(msg, title="NCRE 离线答题面板"):
+    """pythonw 入口没有控制台，用系统弹窗给用户可见的错误提示。"""
+    try:
+        ctypes.windll.user32.MessageBoxW(None, str(msg), str(title), 0x10)
+    except Exception:
+        pass
+    try:
+        log(msg)
+    except Exception:
+        pass
+
+
+def _gui_single_instance():
+    """命名互斥体：同一会话只允许一个答题面板，避免并发写同一考生目录 / 抢鼠标。
+
+    CreateMutexW 返回 ERROR_ALREADY_EXISTS(183) 时说明已有面板在运行；互斥体句柄
+    保存在模块级，窗口关闭前不会被 GC 回收，避免互斥体提前失效。
+    """
+    global _GUI_MUTEX_HANDLE
+    if sys.platform != "win32":
+        return True
+    try:
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_wchar_p]
+        k32.CreateMutexW.restype = ctypes.c_void_p
+        h = k32.CreateMutexW(None, False, "Local\\NCRE_MS_ANSWER_GUI_PANEL")
+        if not h:
+            return True
+        if ctypes.get_last_error() == 183:
+            return False
+        _GUI_MUTEX_HANDLE = h
+        return True
+    except Exception:
+        return True
+
+
 def _tk_env():
-    """便携 Python 下把 Tcl/Tk 库目录指到随包 _python38\\tcl（否则找不到 init.tcl）。"""
+    """把 Tcl/Tk 库目录指到随包 _python38\\tcl（随包目录有效时优先，避免失效变量）。"""
     base = os.path.dirname(os.path.abspath(sys.executable))
-    for var, sub in (("TCL_LIBRARY", ("tcl", "tcl8.6")), ("TK_LIBRARY", ("tcl", "tk8.6"))):
+    for var, sub, marker in (("TCL_LIBRARY", ("tcl", "tcl8.6"), "init.tcl"),
+                             ("TK_LIBRARY", ("tcl", "tk8.6"), "tk.tcl")):
         p = os.path.join(base, *sub)
-        if not os.environ.get(var) and os.path.isdir(p):
+        if not (os.path.isdir(p) and os.path.isfile(os.path.join(p, marker))):
+            continue
+        cur = os.environ.get(var)
+        if not cur or not os.path.isfile(os.path.join(cur, marker)):
             os.environ[var] = p
 
 
 def run_gui():
     """简易界面：勾选要作答的题型 + 填最终需要的分数 + 预览/开始答题 + 实时日志。"""
+    if not _gui_single_instance():
+        _gui_alert("答题面板已经在运行，同一时间只允许打开一个窗口。\n"
+                   "请切换到已打开的窗口操作；若确认没有窗口，请稍后重试或重启电脑。")
+        return 2
     _tk_env()
     try:
         import tkinter as tk
@@ -2210,8 +2319,9 @@ def run_gui():
         import io
         import traceback
     except Exception as e:
-        log("无法启动图形界面（缺少 tkinter）：%s" % e)
-        log("请使用随包的 一键答题.bat（内置便携 Python 已含 tkinter），或改用命令行参数运行。")
+        _gui_alert("无法启动图形界面（缺少 tkinter）：%s\n\n"
+                   "请使用随包的 一键答题.bat（内置便携 Python 已含 tkinter），"
+                   "或改用「命令行答题.bat」。" % e)
         return 2
     try:
         if sys.platform == "win32":
@@ -2219,7 +2329,13 @@ def run_gui():
     except Exception:
         pass
 
-    root = tk.Tk()
+    try:
+        root = tk.Tk()
+    except Exception as e:
+        _gui_alert("图形界面初始化失败（Tcl/Tk 未能加载）：%s\n\n"
+                   "常见原因：随包 tcl 目录缺失或被安全软件隔离、TCL_LIBRARY 指向失效路径。\n"
+                   "请改用文件夹里的「命令行答题.bat」，或重新完整解压 U 盘版压缩包后重试。" % e)
+        return 2
     root.title("NCRE 一级 MS Office 模拟考场 · 离线答题面板")
     try:
         sc = max(1.0, min(3.0, root.winfo_fpixels("1i") / 96.0))
