@@ -1,10 +1,11 @@
 @echo off
 chcp 65001 >nul 2>&1
-title NCRE MS Office - Auto Answer
+title NCRE MS Office - Auto Answer (GUI)
 cd /d "%~dp0"
 set "SCRIPT=%~dp0ncre_ms_answer.py"
 set "PYEXE="
 set "PYARGS="
+set "PYWEXE="
 
 rem Portable Python: choose 64-bit or 32-bit build by OS architecture.
 set "PYDIR=_python38"
@@ -24,6 +25,7 @@ goto :py_system
 
 :py_found
 set "PYEXE=%~dp0%PYDIR%\python.exe"
+if exist "%~dp0%PYDIR%\pythonw.exe" set "PYWEXE=%~dp0%PYDIR%\pythonw.exe"
 goto :py_ready
 
 :py_system
@@ -53,16 +55,7 @@ pause
 exit /b 1
 
 :py_ready
-echo.
-echo ============================================================
-echo   NCRE MS Office - Offline Auto Answer
-echo ------------------------------------------------------------
-echo   Script : %SCRIPT%
-echo   Python : %PYEXE% %PYARGS%
-echo   Arch   : %PROCESSOR_ARCHITECTURE%
-echo ============================================================
-echo.
-rem Verify the interpreter actually starts before any answer is written.
+rem Verify the interpreter actually starts before opening the GUI.
 "%PYEXE%" %PYARGS% -c "import sys" >nul 2>&1
 if errorlevel 1 (
   echo.
@@ -74,13 +67,10 @@ if errorlevel 1 (
   pause
   exit /b 6
 )
-"%PYEXE%" %PYARGS% "%SCRIPT%"  %*
-set "RC=%ERRORLEVEL%"
-echo.
-echo ============================================================
-echo   Done. Exit code: %RC%
-echo   0=OK  1=partial  2=path/arg  3=exam  4=abort  5=backup  6=python
-echo ============================================================
-echo.
-pause
-exit /b %RC%
+rem Launch the tkinter panel without a lingering console window when possible.
+if defined PYWEXE (
+  start "" "%PYWEXE%" "%SCRIPT%" --gui
+  exit /b 0
+)
+start "" "%PYEXE%" %PYARGS% "%SCRIPT%" --gui
+exit /b 0

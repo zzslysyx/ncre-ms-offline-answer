@@ -48,9 +48,18 @@ NCRE 一级 MS Office（汪老师的个人课堂 / NCREOneProject）模拟考场
 
 用法
 ----
-    双击「一键答题.bat」                          # 全自动：跨盘找题库/考生目录 -> 认卷 -> 答题 -> 报告
+    双击「一键答题.bat」                          # 打开图形界面：勾选要作答的题型、填最终需要的分数，
+                                                  # 先「预览方案（不改动）」再「开始答题」，日志实时显示
+    双击「命令行答题.bat」                        # 旧版控制台全自动：跨盘找题库/考生目录 -> 认卷 -> 答题 -> 报告
     把整个文件夹拷进 U 盘，插到别的 Windows 机器双击即可，路径全部相对、自动跨盘定位
-    python ncre_ms_answer.py                      # 同上，命令行方式（覆盖前自动备份）
+    python ncre_ms_answer.py --gui                # 图形界面（tkinter；随包便携 Python 已内置）
+    python ncre_ms_answer.py                      # 命令行方式（覆盖前自动备份）
+    python ncre_ms_answer.py --answer-types "choice,word,ppt"
+                                                  # 只作答这些题型：choice选择题 word字处理 excel电子表格
+                                                  # ppt演示文稿 base基本操作 internet上网 outlook邮件
+                                                  # 也接受中文名（如 "选择题,基本操作题"）或 all；默认全部
+    python ncre_ms_answer.py --answer-types "base,internet" --target-score 60
+                                                  # 只做基本操作+上网题，并使预计总分不超过 60 且尽量贴近
     python ncre_ms_answer.py --discover            # 只打印自动探测到的路径，不答题
     python ncre_ms_answer.py --dry-run            # 只预览将要做的动作，不写任何文件
     python ncre_ms_answer.py --exam 8             # 指定第 8 套卷（所有题型统一，不自动识别）
@@ -63,7 +72,7 @@ NCRE 一级 MS Office（汪老师的个人课堂 / NCREOneProject）模拟考场
     python ncre_ms_answer.py --no-backup          # 不做覆盖前全量备份
     python ncre_ms_answer.py --txt-encoding utf-8-sig   # 上网题文本改用 UTF-8 BOM
     python ncre_ms_answer.py --target-score 60    # 控分：目标整卷总分（含选择题 20 分）。
-                                                  # 先确定选择题作答几题（0..20），再故意放弃部分操作题
+                                                  # 在已选题型内部决定选择题作答几题（0..20），并放弃部分
                                                   # 得分单元（整题型/单条基本操作/单条上网题保存），
                                                   # 使预计总分不超过 S 且尽量接近 S
     python ncre_ms_answer.py --no-choice          # 不自动作答选择题（只写操作题文件）
@@ -86,6 +95,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import zipfile
 import xml.etree.ElementTree as ET
@@ -107,6 +117,24 @@ EXAM_ALIAS = {"W": "MSW", "E": "MSE", "P": "MSP", "B": "MSB", "N": "MSI", "I": "
               "WORD": "MSW", "EXCEL": "MSE", "PPT": "MSP", "BASE": "MSB",
               "NET": "MSI", "MAIL": "MSI", "INTERNET": "MSI", "OUTLOOK": "MSI"}
 IMAGE_EXT = (".jpg", ".jpeg", ".png", ".gif", ".bmp")
+
+# 题型（供界面 / --answer-types / 控分使用）
+TYPE_ORDER = ("choice", "word", "excel", "ppt", "base", "internet", "outlook")
+TYPE_LABEL = {"choice": "选择题", "word": "字处理题(Word)", "excel": "电子表格题(Excel)",
+              "ppt": "演示文稿题(PPT)", "base": "基本操作题", "internet": "上网题",
+              "outlook": "邮件题"}
+TYPE_ALIAS = {
+    "choice": "choice", "x": "choice", "选择题": "choice",
+    "word": "word", "w": "word", "doc": "word", "字处理": "word", "字处理题": "word",
+    "excel": "excel", "e": "excel", "电子表格": "excel", "电子表格题": "excel",
+    "ppt": "ppt", "p": "ppt", "演示文稿": "ppt", "演示文稿题": "ppt",
+    "base": "base", "b": "base", "基本操作": "base", "基本操作题": "base",
+    "internet": "internet", "net": "internet", "n": "internet", "上网": "internet", "上网题": "internet",
+    "outlook": "outlook", "mail": "outlook", "o": "outlook", "邮件": "outlook", "邮件题": "outlook",
+}
+
+# 选择题监听/点选的取消标志（图形界面点「停止」时置位）
+STOP_EVENT = threading.Event()
 
 # Windows 文件属性
 FILE_ATTRIBUTE_READONLY = 0x0001
@@ -454,6 +482,41 @@ def parse_exam_map(s):
     return out
 
 
+def parse_answer_types(s):
+    """解析 --answer-types：逗号/空格分隔，可用英文键或中文名（all/全部 = 全部题型）。"""
+    if s is None:
+        return set(TYPE_ORDER)
+    toks = [t for t in re.split(r"[,;，；、\s+]+", str(s).strip().lower()) if t]
+    if not toks:
+        return set(TYPE_ORDER)
+    out = set()
+    for t in toks:
+        if t in ("all", "全部", "所有", "*"):
+            out.update(TYPE_ORDER)
+            continue
+        k = TYPE_ALIAS.get(t)
+        if not k:
+            raise ValueError("未知题型 %s（可用 %s，或中文名）" % (t, ",".join(TYPE_ORDER)))
+        out.add(k)
+    return out
+
+
+def types_desc(types):
+    """把题型集合按固定顺序转成中文描述。"""
+    return "、".join(TYPE_LABEL[t] for t in TYPE_ORDER if t in types) or "（无）"
+
+
+def _type_of_unit(u):
+    """控分单元归属的题型键。"""
+    if u["kind"] == "doc":
+        return {"MSW": "word", "MSE": "excel", "MSP": "ppt"}.get(u.get("cat"), "word")
+    if u["kind"] == "base":
+        return "base"
+    if u["kind"] == "inet":
+        return "internet"
+    return ""
+
+
 def exam_desc(exam):
     """日志里的卷号描述：统一套号沿用旧格式，组合卷逐项列出。"""
     if not isinstance(exam, dict):
@@ -567,13 +630,17 @@ def _apply_skip(plan, units, sel):
             plan["skip"]["inet"].add(u["key"])
 
 
-def plan_score_control(sps, target, choice_enabled=True):
-    """按目标整卷总分挑选要放弃的得分单元（子集和，尽量贴近目标且不超过）。
+def plan_score_control(sps, target, choice_enabled=True, types=None):
+    """按题型选择 + 目标整卷总分，规划要放弃的得分单元（子集和，尽量贴近目标且不超过）。
 
-    choice_enabled=True：总分含选择题 20 分。枚举选择题作答 0..20 题，其余操作题用
-    0.1 分子集和扣分，选预计总分 <= 目标且最接近的方案；choice_enabled=False：选择题
-    不参与，只对操作题部分控分（兼容旧版）。
+    types：要作答的题型键集合（None=全部）。未勾选的题型整题不答，不计入可得分上限；
+           已勾选的题型若分数超出目标，再按评分点单元主动放弃一部分。
+    choice_enabled=False 等价于不做选择题（兼容旧 --no-choice）。
+    target=None：不做分数控制，所选题型尽量拿满；target 为数值：预计总分不超过 target 且最接近。
     """
+    sel = set(TYPE_ORDER) if types is None else (set(types) & set(TYPE_ORDER))
+    if not choice_enabled:
+        sel.discard("choice")
     full = 0.0
     for cat in ("doc", "base", "internet", "outlook"):
         full += sum(float(field(sp, "strfen", "0") or 0) for sp in sps.get(cat, []))
@@ -583,73 +650,78 @@ def plan_score_control(sps, target, choice_enabled=True):
                       if field(sp, "strPoint") == "WebPage_Brows"), 2)
     state = round(sum(float(field(sp, "strfen", "0") or 0)
                       for sp in _outlook_uncoverable(sps)), 2)
-    baseline = round(full - state - brows, 2)
-    units = build_score_units(sps)
-    plan = {"target": target, "full": full, "state": state, "brows": brows,
-            "baseline": baseline, "units": units, "skipped": [], "drop": 0.0,
-            "predicted": baseline, "total_predicted": baseline,
-            "choice": 0, "choice_skip": 20, "choice_enabled": bool(choice_enabled),
+    out_total = round(sum(float(field(sp, "strfen", "0") or 0)
+                          for sp in sps.get("outlook", [])), 2)
+    out_cover = round(max(0.0, out_total - state), 2)   # 邮件题里可由文件覆盖的附件部分
+    units_all = build_score_units(sps)
+    allowed = [u for u in units_all if _type_of_unit(u) in sel]
+    op_avail = round(sum(u["score"] for u in allowed) +
+                     (out_cover if "outlook" in sel else 0.0), 2)
+    has_choice = "choice" in sel
+    max_total = round(op_avail + (CHOICE_FULL if has_choice else 0.0), 2)
+    excluded = [t for t in TYPE_ORDER if t not in sel]
+    plan = {"target": target, "types": sorted(sel), "excluded_types": excluded,
+            "full": full, "state": state, "brows": brows,
+            "baseline_all": round(full - state - brows, 2),
+            "baseline": op_avail, "units": allowed, "skipped": [], "drop": 0.0,
+            "predicted": op_avail, "total_predicted": max_total,
+            "choice": 20 if has_choice else 0, "choice_skip": 0 if has_choice else 20,
+            "choice_enabled": has_choice,
             "skip": {"doc": set(), "base": set(), "inet": set()}, "note": ""}
+    if target is None:
+        return plan
     if target < 0:
         plan["note"] = "目标分为负，按 0 处理"
         target = 0
         plan["target"] = 0
 
-    if not choice_enabled:
-        drop, sel, pred, note = _solve_op_units(baseline, units, target)
-        plan["drop"] = drop
-        plan["predicted"] = pred
-        plan["total_predicted"] = pred
-        plan["note"] = note
-        _apply_skip(plan, units, sel)
-        return plan
-
-    max_total = round(baseline + CHOICE_FULL, 2)
     if target >= max_total - 1e-9:
-        plan["choice"] = 20
-        plan["choice_skip"] = 0
-        plan["total_predicted"] = max_total
-        plan["note"] = ("目标分不低于整卷可得分上限 %g，不放弃任何得分点" % max_total
+        plan["note"] = ("目标分不低于所选题型可得分上限 %g，不放弃所选得分点" % max_total
                         if target > max_total + 1e-9
-                        else "目标分等于整卷可得分上限，不放弃得分点")
+                        else "目标分等于所选题型可得分上限，不放弃得分点")
         return plan
 
     best = None       # (total, n_ans, drop, sel, op_pred, note)
     fallback = None   # 连 0 分都压不到时，取总分最低方案
-    for n_ans in range(20, -1, -1):
-        drop, sel, op_pred, note = _solve_op_units(baseline, units, target - n_ans)
+    ns = list(range(20, -1, -1)) if has_choice else [0]
+    for n_ans in ns:
+        drop, sel_idx, op_pred, note = _solve_op_units(op_avail, allowed, target - n_ans)
         total = round(n_ans + op_pred, 2)
         if total <= target + 1e-9:
             if best is None or (total, n_ans) > (best[0], best[1]):
-                best = (total, n_ans, drop, sel, op_pred, note)
+                best = (total, n_ans, drop, sel_idx, op_pred, note)
         if fallback is None or (total, -n_ans) < (fallback[0], -fallback[1]):
-            fallback = (total, n_ans, drop, sel, op_pred, note)
+            fallback = (total, n_ans, drop, sel_idx, op_pred, note)
     if best is None:
-        total, n_ans, drop, sel, op_pred, _note = fallback
+        total, n_ans, drop, sel_idx, op_pred, _note = fallback
         note = "可控得分点不足以压到目标分，已尽量压到预计总分 %g 分" % total
     else:
-        total, n_ans, drop, sel, op_pred, note = best
-    if n_ans < 20:
+        total, n_ans, drop, sel_idx, op_pred, note = best
+    if has_choice and n_ans < 20:
         extra = "选择题只作答前 %d 题、其余 %d 题留空" % (n_ans, 20 - n_ans)
         note = (note + "；" if note else "") + extra
     plan["choice"] = n_ans
-    plan["choice_skip"] = 20 - n_ans
+    plan["choice_skip"] = (20 - n_ans) if has_choice else 20
     plan["drop"] = drop
     plan["predicted"] = op_pred
     plan["total_predicted"] = round(total, 2)
     plan["note"] = note
-    _apply_skip(plan, units, sel)
+    _apply_skip(plan, allowed, sel_idx)
     return plan
 
 
 def log_score_plan(plan):
-    if plan.get("choice_enabled"):
-        log("控分目标: %g 分（整卷总分，含选择题 20 分）" % plan["target"])
-    else:
-        log("控分目标: %g 分（操作题部分，不含选择题 20 分）" % plan["target"])
+    if plan.get("excluded_types"):
+        log("题型选择: 只作答 %s；不作答 %s"
+            % (types_desc(set(plan["types"])), types_desc(set(plan["excluded_types"]))))
+    if plan.get("target") is not None:
+        if plan.get("choice_enabled"):
+            log("控分目标: %g 分（整卷总分，含选择题 20 分）" % plan["target"])
+        else:
+            log("控分目标: %g 分（操作题部分，不含选择题 20 分）" % plan["target"])
     log("  当前卷评分点合计 %g 分；其中软件内状态项 %g 分、浏览网页 %g 分本就无法文件覆盖，"
-        "文件级可得分上限 %g 分" % (plan["full"], plan["state"], plan["brows"], plan["baseline"]))
-    if plan.get("choice_enabled"):
+        "所选题型文件级可得分上限 %g 分" % (plan["full"], plan["state"], plan["brows"], plan["baseline"]))
+    if plan.get("choice_enabled") and plan.get("target") is not None:
         log("  选择题：自动作答 %d/20 题（%g 分），其余 %d 题留空"
             % (plan["choice"], plan["choice"], plan["choice_skip"]))
     if plan["skipped"]:
@@ -657,6 +729,10 @@ def log_score_plan(plan):
             % (plan["drop"], plan["predicted"], plan["total_predicted"]))
         for u in plan["skipped"]:
             log("      - 放弃 %g 分：%s" % (u["score"], u["label"]))
+    elif plan.get("target") is None:
+        log("  题型方案: 预计操作题 %g 分 + 选择题 %g 分 = 预计总分 %g 分"
+            % (plan["predicted"], plan["choice"] if plan.get("choice_enabled") else 0,
+               plan["total_predicted"]))
     else:
         log("  控分方案: 操作题不放弃得分点 -> 预计操作题 %g 分；预计总分 %g 分"
             % (plan["predicted"], plan["total_predicted"]))
@@ -976,7 +1052,7 @@ def apply_doc_answers(root, exam, cand, dry, skip_cats=None):
     total = 0
     for cat in ("MSW", "MSE", "MSP"):
         if cat in skip_cats:
-            log("  - %s：按控分方案跳过（不写入答案）" % CAT_NAME[cat])
+            log("  - %s：按题型/控分方案跳过（不写入答案）" % CAT_NAME[cat])
             continue
         n = exam_of(exam, cat)
         ans = os.path.join(root, "Resour", "%s%03dAns" % (cat, n))
@@ -998,12 +1074,15 @@ def apply_doc_answers(root, exam, cand, dry, skip_cats=None):
 # --------------------------------------------------------------------------- #
 # 2. 基本操作题
 # --------------------------------------------------------------------------- #
-def apply_base(root, exam, cand, sps, dry, skip_idx=None):
+def apply_base(root, exam, cand, sps, dry, skip_idx=None, skip_all=False):
     log("\n[2] 基本操作题：按 ABase 评分点执行文件操作")
     pts = sps.get("base", [])
     skip_idx = set(skip_idx or ())
     if not pts:
         log("  - 本卷无基本操作题（新版真题已取消），跳过")
+        return 0
+    if skip_all:
+        log("  - 基本操作题：按题型选择跳过（不执行任何文件操作）")
         return 0
     done = 0
     # 控分跳过的基本操作：先记录涉及路径的原状，全部对齐后还原，避免被答案树
@@ -1210,11 +1289,14 @@ def collect_images(root, exam, cand):
     return pool
 
 
-def apply_internet(root, exam, cand, sps, dry, browse, txt_encoding, skip_keys=None):
+def apply_internet(root, exam, cand, sps, dry, browse, txt_encoding, skip_keys=None, skip_all=False):
     log("\n[3] 上网题：生成要求保存的网页内容 / 图片")
     pts = sps.get("internet", [])
     if not pts:
         log("  - 本卷无上网题，跳过")
+        return 0
+    if skip_all:
+        log("  - 上网题：按题型选择跳过（不生成任何文件）")
         return 0
     skip_keys = skip_keys or set()
     if skip_keys:
@@ -1315,11 +1397,14 @@ def find_attachment(root, exam, cand, name):
     return None
 
 
-def apply_outlook(root, exam, cand, sps, dry):
+def apply_outlook(root, exam, cand, sps, dry, skip_all=False):
     log("\n[4] 邮件题：落地要求保存 / 插入的附件")
     pts = sps.get("outlook", [])
     if not pts:
         log("  - 本卷无邮件题，跳过")
+        return 0, []
+    if skip_all:
+        log("  - 邮件题：按题型选择跳过（不复制任何附件）")
         return 0, []
     done, todo = 0, []
     for sp in pts:
@@ -1685,6 +1770,9 @@ def _answer_pass(win, bank, by_title, alt, limit, log):
     answered, unknown = 0, []
     stuck = 0
     while True:
+        if STOP_EVENT.is_set():
+            log("  已停止，本轮已作答 %d 题，不再继续点选。" % answered)
+            break
         view = _read_choice_view(win)
         q = view["qnum"]
         if q is None:
@@ -1735,11 +1823,18 @@ def _solve_choice(win, bank, by_title, alt, limit, log):
     total_q = 20
     last = {"ok": False, "answered": 0, "unans": None, "rounds": 0}
     for attempt in range(1, 4):
+        if STOP_EVENT.is_set():
+            log("  已收到停止请求，中断选择题自动作答（可回到软件手动完成或重新运行）。")
+            return last
         if limit > 0:
             log("选择题自动点选：第 %d 轮（计划作答前 %d 题，其余留空）..." % (attempt, limit))
             st = _answer_pass(win, bank, by_title, alt, limit, log)
         else:
             st = {"answered": 0, "unknown": []}
+        if STOP_EVENT.is_set():
+            last["answered"] = st.get("answered", 0)
+            log("  已收到停止请求，不再点「结束选择题」，交回人工处理。")
+            return last
         last["rounds"] = attempt
         last["answered"] = st["answered"]
         _force_front(win)
@@ -1831,6 +1926,9 @@ def watch_choice(root, limit=20, timeout=0, log=log):
     t0 = time.time()
     win = None
     while True:
+        if STOP_EVENT.is_set():
+            log("已取消等待选择题作答窗口，未作答选择题。")
+            return {"ok": False, "cancelled": True, "reason": "用户停止"}
         win = _find_choice_window()
         if win:
             break
@@ -1839,6 +1937,9 @@ def watch_choice(root, limit=20, timeout=0, log=log):
             return {"ok": False, "reason": "timeout"}
         time.sleep(0.3)
     log("发现选择题作答窗口，开始自动点选（计划作答 %d/20 题）..." % limit)
+    if STOP_EVENT.is_set():
+        log("已收到停止请求，不做选择题点选。")
+        return {"ok": False, "cancelled": True, "reason": "用户停止"}
     try:
         res = _solve_choice(win, bank, by_title, alt, limit, log)
     except Exception as e:
@@ -1857,12 +1958,20 @@ def report(root, exam, cand, sps, todo_outlook, dry, plan=None):
                 if field(sp, "strPoint") == "WebPage_Brows")
     log("\n" + "=" * 66)
     log("卷号: %s   考生文件夹: %s" % (exam_desc(exam), cand))
-    log("评分点分值: Word/Excel/PPT %g + 基本操作 %g + 上网 %g + 邮件 %g = %g 分（选择题 20 分另由自动点选）"
+    log("评分点分值: Word/Excel/PPT %g + 基本操作 %g + 上网 %g + 邮件 %g = %g 分（选择题 20 分另计）"
         % (docs, base, inet, out, docs + base + inet + out))
     log("文件级可覆盖: 约 %g 分；软件内状态项: 浏览网页 %g 分、收发邮件/通讯簿 %g 分"
         % (docs + base + inet + out - missing - brows, brows, missing))
     if plan:
-        if plan.get("choice_enabled"):
+        if plan.get("excluded_types"):
+            log("题型选择: 只作答 %s；不作答 %s"
+                % (types_desc(set(plan["types"])), types_desc(set(plan["excluded_types"]))))
+        if plan.get("target") is None:
+            log("预计: 操作题 %g 分%s -> 预计总分 %g 分"
+                % (plan["predicted"],
+                   (" + 选择题 %g 分" % plan["choice"]) if plan.get("choice_enabled") else "",
+                   plan["total_predicted"]))
+        elif plan.get("choice_enabled"):
             log("控分: 目标总分 %g 分；选择题作答 %d/20 题（%g 分），操作题放弃 %g 分（%s）"
                 % (plan["target"], plan["choice"], plan["choice"], plan["drop"],
                    "；".join(u["label"] for u in plan["skipped"]) or "无"))
@@ -1878,13 +1987,17 @@ def report(root, exam, cand, sps, todo_outlook, dry, plan=None):
                     % (plan["target"], plan["predicted"]))
         if plan["note"]:
             log("控分说明: %s" % plan["note"])
-    log("选择题: 只读扫描 UserData\\ChooseFile\\*.xml 建答案表；题库文件与 PracticeInfo.xml 不修改。")
+    if plan and not plan.get("choice_enabled"):
+        log("选择题: 本次未勾选，不监听、不点选。")
+    else:
+        log("选择题: 只读扫描 UserData\\ChooseFile\\*.xml 建答案表；题库文件与 PracticeInfo.xml 不修改。")
     if dry:
         log("*** 预览模式：以上动作均未执行（也不会监听/点选选择题） ***")
     log("=" * 66)
 
 
-def main():
+def main(argv=None):
+    del FAILURES[:]
     ap = argparse.ArgumentParser(description="NCRE 一级 MS Office 模拟考场离线答题脚本")
     ap.add_argument("--root", help="软件安装目录，默认从桌面快捷方式/ %s 推断" % DEFAULT_ROOT)
     ap.add_argument("--wexam", help="WEXAM 根目录，默认 %s" % DEFAULT_WEXAM)
@@ -1911,13 +2024,29 @@ def main():
                     help="等待选择题作答窗口出现的超时秒数（默认 0=一直等，Ctrl+C 可取消）")
     ap.add_argument("--discover", action="store_true",
                     help="只打印自动探测到的盘符/题库/考生目录，不执行任何答题动作")
-    a = ap.parse_args()
+    ap.add_argument("--answer-types", "--types", dest="answer_types", metavar="LIST", default=None,
+                    help="只作答这些题型，逗号分隔：choice(选择题),word(字处理),excel(电子表格),"
+                         "ppt(演示文稿),base(基本操作),internet(上网),outlook(邮件)；"
+                         "也可用中文名或 all；默认全部作答")
+    a = ap.parse_args(argv)
+    try:
+        types = parse_answer_types(a.answer_types)
+    except ValueError as e:
+        log("--answer-types 错误: %s" % e)
+        return 2
+    if a.no_choice:
+        types.discard("choice")
+    if a.choice_only:
+        types = set(TYPE_ORDER)
+    if not a.choice_only and not types:
+        log("至少要选择一种要作答的题型（--answer-types 为空，且 --no-choice 后没有操作题）。")
+        return 2
     if a.exam is not None and not (1 <= a.exam <= 72):
         log("--exam 需在 1..72 之间（题库只有 72 套评分点目录）。")
         return 2
     if a.target_score is not None and not (0 <= a.target_score <= 100):
-        if a.no_choice:
-            log("--target-score 需在 0..100 之间（--no-choice 下为操作题部分，不含选择题 20 分）。")
+        if "choice" not in types:
+            log("--target-score 需在 0..100 之间（未选选择题时为操作题部分）。")
         else:
             log("--target-score 需在 0..100 之间（整卷总分，含选择题 20 分）。")
         return 2
@@ -1963,6 +2092,9 @@ def main():
         res = watch_choice(root, 20, a.choice_timeout)
         if res.get("ok"):
             return 0
+        if res.get("cancelled"):
+            log("已停止选择题监听。")
+            return 130
         log("选择题未完成: %s" % res.get("reason", "unknown"))
         return 1
     cand, temp = find_candidate(root, a.candidate, a.wexam)
@@ -1993,14 +2125,22 @@ def main():
         log("警告: 按 %s 找不到任何评分点 XML，仍会按题库编号写答案文件。"
             % exam_desc(exam))
 
-    plan = None
-    if a.target_score is not None:
-        if not sps:
-            log("控分: 当前卷找不到评分点 XML，无法计算分值，已忽略 --target-score。")
-        else:
-            plan = plan_score_control(sps, a.target_score, choice_enabled=not a.no_choice)
-            log_score_plan(plan)
-    skip = plan["skip"] if plan else {"doc": set(), "base": set(), "inet": set()}
+    plan = plan_score_control(sps, a.target_score, choice_enabled=("choice" in types), types=types)
+    if a.target_score is not None and not sps:
+        log("控分: 当前卷找不到评分点 XML，无法按分值规划，已忽略 --target-score。")
+    if sps:
+        log_score_plan(plan)
+    elif types != set(TYPE_ORDER):
+        log("题型选择: 只作答 %s；不作答 %s"
+            % (types_desc(types), types_desc(set(TYPE_ORDER) - types)))
+    skip = plan["skip"]
+    doc_skip = set(skip["doc"])
+    for t, cat in (("word", "MSW"), ("excel", "MSE"), ("ppt", "MSP")):
+        if t not in types:
+            doc_skip.add(cat)
+    skip_base_all = "base" not in types
+    skip_inet_all = "internet" not in types
+    skip_outlook_all = "outlook" not in types
 
     backup = None if (a.dry_run or a.no_backup) else make_backup(cand, a.dry_run)
     if backup:
@@ -2012,23 +2152,31 @@ def main():
         return 5
 
     try:
-        apply_doc_answers(root, exam, cand, a.dry_run, skip["doc"])
-        apply_base(root, exam, cand, sps, a.dry_run, skip["base"])
-        apply_internet(root, exam, cand, sps, a.dry_run, a.browse, a.txt_encoding, skip["inet"])
-        _done, todo = apply_outlook(root, exam, cand, sps, a.dry_run)
+        apply_doc_answers(root, exam, cand, a.dry_run, doc_skip)
+        apply_base(root, exam, cand, sps, a.dry_run, skip["base"], skip_all=skip_base_all)
+        apply_internet(root, exam, cand, sps, a.dry_run, a.browse, a.txt_encoding,
+                       skip["inet"], skip_all=skip_inet_all)
+        _done, todo = apply_outlook(root, exam, cand, sps, a.dry_run, skip_all=skip_outlook_all)
         report(root, exam, cand, sps, todo, a.dry_run, plan)
-        if a.dry_run or a.no_choice:
-            if a.no_choice:
-                log("已指定 --no-choice：不监听、不点选选择题。")
-            else:
+        do_choice = "choice" in types
+        if a.dry_run or not do_choice:
+            if a.dry_run:
                 log("预览模式：不监听、不点选选择题。")
+            else:
+                log("已选择不作答选择题：不监听、不点选。")
         else:
-            limit = plan["choice"] if plan else 20
-            log("")
-            log("-" * 66)
-            res = watch_choice(root, limit, a.choice_timeout)
-            if not res.get("ok"):
-                FAILURES.append("选择题自动作答未完成: %s" % (res.get("reason") or "未知原因"))
+            limit = plan["choice"] if plan.get("choice_enabled") else 20
+            if limit <= 0:
+                log("方案要求选择题不作答（0 题）：不监听、不点选选择题。")
+            else:
+                log("")
+                log("-" * 66)
+                res = watch_choice(root, limit, a.choice_timeout)
+                if res.get("cancelled"):
+                    log("已停止选择题监听（之后可用 --choice-only 只补做选择题）。")
+                    return 130
+                if not res.get("ok"):
+                    FAILURES.append("选择题自动作答未完成: %s" % (res.get("reason") or "未知原因"))
     except Exception as e:
         log("\n执行中断: %s" % e)
         return 4
@@ -2040,8 +2188,329 @@ def main():
     return 0
 
 
+# ============================================================================
+# 简易图形界面（tkinter；便携 Python 已内置）
+# ============================================================================
+def _tk_env():
+    """便携 Python 下把 Tcl/Tk 库目录指到随包 _python38\\tcl（否则找不到 init.tcl）。"""
+    base = os.path.dirname(os.path.abspath(sys.executable))
+    for var, sub in (("TCL_LIBRARY", ("tcl", "tcl8.6")), ("TK_LIBRARY", ("tcl", "tk8.6"))):
+        p = os.path.join(base, *sub)
+        if not os.environ.get(var) and os.path.isdir(p):
+            os.environ[var] = p
+
+
+def run_gui():
+    """简易界面：勾选要作答的题型 + 填最终需要的分数 + 预览/开始答题 + 实时日志。"""
+    _tk_env()
+    try:
+        import tkinter as tk
+        from tkinter import ttk, messagebox
+        import queue
+        import io
+        import traceback
+    except Exception as e:
+        log("无法启动图形界面（缺少 tkinter）：%s" % e)
+        log("请使用随包的 一键答题.bat（内置便携 Python 已含 tkinter），或改用命令行参数运行。")
+        return 2
+    try:
+        if sys.platform == "win32":
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+    except Exception:
+        pass
+
+    root = tk.Tk()
+    root.title("NCRE 一级 MS Office 模拟考场 · 离线答题面板")
+    try:
+        sc = max(1.0, min(3.0, root.winfo_fpixels("1i") / 96.0))
+    except Exception:
+        sc = 1.0
+    sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+    ww = min(int(860 * sc), int(sw * 0.95))
+    wh = min(int(720 * sc), int(sh * 0.90))
+    xx = max(0, (sw - ww) // 2)
+    yy = max(0, (sh - wh) // 3)
+    root.geometry("%dx%d+%d+%d" % (ww, wh, xx, yy))
+    root.minsize(min(int(720 * sc), ww), min(int(600 * sc), wh))
+    try:
+        style = ttk.Style(root)
+        if "vista" in style.theme_names():
+            style.theme_use("vista")
+    except Exception:
+        pass
+    try:
+        import tkinter.font as tkfont
+        fams = set(tkfont.families(root))
+        fam = next((f for f in ("Microsoft YaHei UI", "Microsoft YaHei", "SimSun") if f in fams),
+                   "Microsoft YaHei")
+        for n in ("TkDefaultFont", "TkTextFont", "TkMenuFont", "TkHeadingFont"):
+            try:
+                tkfont.nametofont(n).configure(family=fam, size=10)
+            except Exception:
+                pass
+    except Exception:
+        fam = "SimSun"
+
+    outer = ttk.Frame(root, padding=14)
+    outer.pack(fill="both", expand=True)
+    ttk.Label(outer, text="NCRE 一级 MS Office · 模拟考场离线答题",
+              font=(fam, 14, "bold")).pack(anchor="w")
+    ttk.Label(outer, foreground="#555",
+              text="选择要作答的题型，可填写最终需要的分数；修改考生文件夹前会自动全量备份。").pack(anchor="w", pady=(2, 10))
+
+    # ① 题型选择
+    lf1 = ttk.LabelFrame(outer, text=" ① 选择要作答的题型（不勾的题型整题不做） ", padding=(12, 8))
+    lf1.pack(fill="x")
+    lf1.columnconfigure(0, weight=1)
+    lf1.columnconfigure(1, weight=1)
+    var_map, chk_widgets = {}, []
+    items = [("choice", "选择题（自动点选，20 分）"), ("base", "基本操作题（增删改移 / 属性）"),
+             ("word", "字处理题（Word）"), ("internet", "上网题（保存网页 / 图片）"),
+             ("excel", "电子表格题（Excel）"), ("outlook", "邮件题（保存附件）"),
+             ("ppt", "演示文稿题（PPT）")]
+    for i, (key, lab) in enumerate(items):
+        v = tk.BooleanVar(value=True)
+        var_map[key] = v
+        c = ttk.Checkbutton(lf1, text=lab, variable=v)
+        c.grid(row=i // 2, column=i % 2, sticky="w", padx=(0, 20), pady=3)
+        chk_widgets.append(c)
+    mini = ttk.Frame(lf1)
+    mini.grid(row=3, column=1, sticky="w", pady=3)
+    b_all = ttk.Button(mini, text="全选", width=7,
+                       command=lambda: [v.set(True) for v in var_map.values()])
+    b_none = ttk.Button(mini, text="全不选", width=7,
+                        command=lambda: [v.set(False) for v in var_map.values()])
+    b_all.pack(side="left", padx=(0, 6))
+    b_none.pack(side="left")
+
+    # ② 目标分数
+    lf2 = ttk.LabelFrame(outer, text=" ② 最终需要的分数 ", padding=(12, 8))
+    lf2.pack(fill="x", pady=(10, 0))
+    row2 = ttk.Frame(lf2)
+    row2.pack(fill="x")
+    ttk.Label(row2, text="目标总分（0–100，含选择题 20 分）：").pack(side="left")
+    target_var = tk.StringVar()
+    ent = ttk.Entry(row2, textvariable=target_var, width=8, font=(fam, 11))
+    ent.pack(side="left", padx=(4, 4))
+    ttk.Label(row2, text="分").pack(side="left")
+    ttk.Label(row2, text="留空 = 不控分，按所选题型尽量拿满", foreground="#0a6").pack(side="left", padx=(16, 0))
+    hint = ttk.Label(lf2, foreground="#555", wraplength=770, justify="left",
+                     text="填写后：先按勾选的题型算出文件级可得分上限；若超过目标，会在已勾选题型内部再放弃部分评分点，"
+                          "使预计总分不超过所填分数并尽量贴近（选中的选择题会只作答前 N 题，其余留空）。")
+    hint.pack(anchor="w", pady=(6, 0))
+
+    def _wrap(e):
+        try:
+            hint.configure(wraplength=max(300, e.width - 24))
+        except Exception:
+            pass
+    lf2.bind("<Configure>", _wrap)
+
+    # 按钮行
+    rowb = ttk.Frame(outer)
+    rowb.pack(fill="x", pady=(12, 0))
+    status_var = tk.StringVar(value="就绪")
+    status_label = ttk.Label(rowb, textvariable=status_var, foreground="#0a6")
+    btn_preview = ttk.Button(rowb, text="预览方案（不改动）")
+    btn_start = ttk.Button(rowb, text="开始答题")
+    btn_stop = ttk.Button(rowb, text="停止", state="disabled", width=8)
+    btn_exit = ttk.Button(rowb, text="退出", width=8)
+    btn_preview.pack(side="left")
+    ttk.Frame(rowb, width=8).pack(side="left")
+    btn_start.pack(side="left")
+    ttk.Frame(rowb, width=8).pack(side="left")
+    btn_stop.pack(side="left")
+    ttk.Frame(rowb, width=8).pack(side="left")
+    btn_exit.pack(side="left")
+    status_label.pack(side="right")
+
+    # 日志区
+    lf3 = ttk.LabelFrame(outer, text=" 运行日志 ", padding=(8, 6))
+    lf3.pack(fill="both", expand=True, pady=(10, 0))
+    txt = tk.Text(lf3, height=15, wrap="word", state="disabled", font=(fam, 9),
+                  relief="solid", borderwidth=1)
+    sb = ttk.Scrollbar(lf3, orient="vertical", command=txt.yview)
+    txt.configure(yscrollcommand=sb.set)
+    txt.pack(side="left", fill="both", expand=True)
+    sb.pack(side="right", fill="y")
+
+    def append_log(line):
+        txt.configure(state="normal")
+        txt.insert("end", str(line) + "\n")
+        try:
+            txt.see("end")
+        except Exception:
+            pass
+        txt.configure(state="disabled")
+
+    append_log("使用步骤：")
+    append_log("  1) 勾选要作答的题型；2) 需要控分就填写目标总分（留空 = 尽量拿满）；")
+    append_log("  3) 先点「预览方案（不改动）」查看题型 / 分值与控分方案；4) 确认后点「开始答题」。")
+    append_log("  勾选「选择题」时：写入操作题后脚本会等待，请在考试软件中点「选择题 → 开始答题」，脚本自动点选。")
+
+    q = queue.Queue()
+    state = {"busy": False}
+
+    class _Writer(io.TextIOBase):
+        def __init__(self, q):
+            self.q = q
+            self.buf = ""
+
+        def write(self, s):
+            if not s:
+                return 0
+            self.buf += s
+            while "\n" in self.buf:
+                line, self.buf = self.buf.split("\n", 1)
+                self.q.put(("log", line))
+            return len(s)
+
+        def flush(self):
+            if self.buf:
+                self.q.put(("log", self.buf))
+                self.buf = ""
+
+    def work(argv):
+        w = _Writer(q)
+        old_out, old_err = sys.stdout, sys.stderr
+        sys.stdout = w
+        sys.stderr = w
+        rc = 1
+        try:
+            try:
+                rc = main(argv)
+                if rc is None:
+                    rc = 0
+            except SystemExit as e:
+                rc = e.code if isinstance(e.code, int) else (0 if e.code is None else 2)
+            except BaseException:
+                for ln in traceback.format_exc().splitlines():
+                    q.put(("log", ln))
+                rc = 4
+        finally:
+            try:
+                w.flush()
+            except Exception:
+                pass
+            sys.stdout, sys.stderr = old_out, old_err
+        q.put(("done", int(rc)))
+
+    RC_TEXT = {
+        0: ("完成", "#0a6"),
+        1: ("完成，但有项目失败（见日志）", "#c60"),
+        2: ("参数或路径错误（见日志）", "#c00"),
+        3: ("无法识别卷号（见日志）", "#c00"),
+        4: ("执行中断（见日志）", "#c00"),
+        5: ("备份失败，未改动考生文件夹（见日志）", "#c00"),
+        130: ("已停止 / 已取消", "#c60"),
+    }
+
+    def set_busy(busy):
+        state["busy"] = busy
+        st = "disabled" if busy else "normal"
+        for w in chk_widgets + [b_all, b_none]:
+            w.configure(state=st)
+        ent.configure(state=st)
+        btn_preview.configure(state=st)
+        btn_start.configure(state=st)
+        btn_stop.configure(state="normal" if busy else "disabled")
+        if busy:
+            status_var.set("运行中…（过程见下方日志）")
+            status_label.configure(foreground="#06c")
+
+    def on_done(rc):
+        set_busy(False)
+        text, color = RC_TEXT.get(rc, ("结束（退出码 %d）" % rc, "#555"))
+        status_var.set(text)
+        status_label.configure(foreground=color)
+        append_log("")
+        append_log("—— %s（退出码 %d）——" % (text, rc))
+
+    def on_stop():
+        if not state["busy"]:
+            return
+        STOP_EVENT.set()
+        status_var.set("正在停止…")
+        status_label.configure(foreground="#c60")
+        append_log("[提示] 已请求停止：等待选择题窗口会立即停止；若正在自动点选，会在当前题结束后停止。")
+
+    def on_exit():
+        if state["busy"]:
+            messagebox.showinfo("任务进行中", "答题任务仍在运行。\n请先点【停止】，等状态回到「就绪」后再关闭窗口。",
+                                parent=root)
+            return
+        root.destroy()
+
+    def on_start(dry):
+        if state["busy"]:
+            return
+        sel = [k for k in TYPE_ORDER if var_map[k].get()]
+        if not sel:
+            messagebox.showwarning("请选择题型", "至少勾选一种要作答的题型。", parent=root)
+            return
+        raw = target_var.get().strip().replace("分", "").strip()
+        argv = ["--answer-types", ",".join(sel)]
+        if raw:
+            try:
+                v = float(raw.replace("，", ".").replace(",", "."))
+            except ValueError:
+                messagebox.showerror("分数格式不正确", "目标总分请填写 0–100 之间的数字；不控分请留空。", parent=root)
+                return
+            if not (0 <= v <= 100):
+                messagebox.showerror("分数超出范围", "目标总分需在 0–100 之间；不控分请留空。", parent=root)
+                return
+            argv += ["--target-score", ("%g" % v)]
+        if dry:
+            argv.append("--dry-run")
+        else:
+            msg = "将按所选题型修改考生文件夹（修改前自动全量备份）。"
+            if "choice" in sel:
+                msg += ("\n\n写入操作题后脚本会等待选择题界面：请在考试软件里点「选择题 → 开始答题」，"
+                        "脚本会自动点选（期间请勿动鼠标）。")
+            msg += "\n\n确定开始吗？"
+            if not messagebox.askokcancel("开始答题", msg, parent=root):
+                return
+        txt.configure(state="normal")
+        txt.delete("1.0", "end")
+        txt.configure(state="disabled")
+        append_log("===== %s =====" % ("预览（不改动）" if dry else "开始答题"))
+        append_log("作答题型: %s；目标: %s" % (types_desc(set(sel)),
+                                              ("%s 分（不超过且尽量贴近）" % raw) if raw else "不控分（尽量拿满）"))
+        append_log("")
+        STOP_EVENT.clear()
+        set_busy(True)
+        threading.Thread(target=work, args=(argv,), daemon=True).start()
+
+    btn_preview.configure(command=lambda: on_start(True))
+    btn_start.configure(command=lambda: on_start(False))
+    btn_stop.configure(command=on_stop)
+    btn_exit.configure(command=on_exit)
+    root.protocol("WM_DELETE_WINDOW", on_exit)
+
+    def poll():
+        try:
+            while True:
+                kind, payload = q.get_nowait()
+                if kind == "log":
+                    append_log(payload)
+                elif kind == "done":
+                    on_done(payload)
+        except queue.Empty:
+            pass
+        root.after(70, poll)
+
+    root.after(70, poll)
+    try:
+        root.mainloop()
+    except Exception:
+        return 2
+    return 0
+
+
 if __name__ == "__main__":
     try:
+        if "--gui" in sys.argv[1:]:
+            sys.exit(run_gui())
         sys.exit(main())
     except KeyboardInterrupt:
         log("\n已中断")
