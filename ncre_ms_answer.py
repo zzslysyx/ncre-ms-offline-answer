@@ -122,6 +122,8 @@ IMAGE_EXT = (".jpg", ".jpeg", ".png", ".gif", ".bmp")
 
 # 题型（供界面 / --answer-types / 控分使用）
 TYPE_ORDER = ("choice", "word", "excel", "ppt", "base", "internet", "outlook")
+# 会写考生文件夹的题型：只有选中其中至少一种时才需要全量备份
+FILE_TYPES = frozenset(("word", "excel", "ppt", "base", "internet", "outlook"))
 TYPE_LABEL = {"choice": "选择题", "word": "字处理题(Word)", "excel": "电子表格题(Excel)",
               "ppt": "演示文稿题(PPT)", "base": "基本操作题", "internet": "上网题",
               "outlook": "邮件题"}
@@ -485,12 +487,18 @@ def parse_exam_map(s):
 
 
 def parse_answer_types(s):
-    """解析 --answer-types：逗号/空格分隔，可用英文键或中文名（all/全部 = 全部题型）。"""
+    """解析 --answer-types：逗号/空格分隔，可用英文键或中文名（all/全部 = 全部题型）。
+
+    空字符串 / 纯分隔符视为误传，直接报错；要作答全部题型请省略参数或显式写 all。
+    """
     if s is None:
         return set(TYPE_ORDER)
-    toks = [t for t in re.split(r"[,;，；、\s+]+", str(s).strip().lower()) if t]
+    raw = str(s).strip().lower()
+    if not raw:
+        raise ValueError("题型列表为空；若要作答全部题型请省略该参数，或显式写 all / 全部")
+    toks = [t for t in re.split(r"[,;，；、\s+]+", raw) if t]
     if not toks:
-        return set(TYPE_ORDER)
+        raise ValueError("题型列表里没有可识别的题型名；若要作答全部请写 all / 全部")
     out = set()
     for t in toks:
         if t in ("all", "全部", "所有", "*"):
@@ -2004,23 +2012,43 @@ def watch_choice(root, limit=20, timeout=0, log=log):
 
 
 def report(root, exam, cand, sps, todo_outlook, dry, plan=None):
-    docs = sum(float(field(sp, "strfen", "0") or 0) for sp in sps.get("doc", []))
-    base = sum(float(field(sp, "strfen", "0") or 0) for sp in sps.get("base", []))
-    inet = sum(float(field(sp, "strfen", "0") or 0) for sp in sps.get("internet", []))
-    out = sum(float(field(sp, "strfen", "0") or 0) for sp in sps.get("outlook", []))
-    missing = sum(float(field(sp, "strfen", "0") or 0) for sp in todo_outlook)
-    brows = sum(float(field(sp, "strfen", "0") or 0) for sp in sps.get("internet", [])
-                if field(sp, "strPoint") == "WebPage_Brows")
+    """末尾汇总。分值口径随题型选择变化：勾选部分题型时只统计所选题型，
+    避免仍打印整卷参考值而与「预计总分」自相矛盾；题型选择行由上方日志统一打印。
+    """
+    sel = set(plan["types"]) if plan else set(TYPE_ORDER)
+    restricted = bool(plan and plan.get("excluded_types"))
+    scope = "（所选题型）" if restricted else "（整卷）"
+
+    def fen(sp):
+        return float(field(sp, "strfen", "0") or 0)
+
+    def doc_type(sp):
+        # 与 build_score_units 相同的文件名前缀判定，保证分项口径一致
+        fn = sp.get("_file", "")
+        for pref, key in (("AWord", "word"), ("AExcel", "excel"), ("APPT", "ppt")):
+            if fn.startswith(pref):
+                return key
+        return ""
+
+    docs = sum(fen(sp) for sp in sps.get("doc", []) if doc_type(sp) in sel)
+    base = sum(fen(sp) for sp in sps.get("base", [])) if "base" in sel else 0.0
+    inet = sum(fen(sp) for sp in sps.get("internet", [])) if "internet" in sel else 0.0
+    out = sum(fen(sp) for sp in sps.get("outlook", [])) if "outlook" in sel else 0.0
+    missing = sum(fen(sp) for sp in todo_outlook) if "outlook" in sel else 0.0
+    brows = (sum(fen(sp) for sp in sps.get("internet", [])
+                 if field(sp, "strPoint") == "WebPage_Brows")
+             if "internet" in sel else 0.0)
+    total = docs + base + inet + out
     log("\n" + "=" * 66)
     log("卷号: %s   考生文件夹: %s" % (exam_desc(exam), cand))
-    log("评分点分值: Word/Excel/PPT %g + 基本操作 %g + 上网 %g + 邮件 %g = %g 分（选择题 20 分另计）"
-        % (docs, base, inet, out, docs + base + inet + out))
-    log("文件级可覆盖: 约 %g 分；软件内状态项: 浏览网页 %g 分、收发邮件/通讯簿 %g 分"
-        % (docs + base + inet + out - missing - brows, brows, missing))
+    log("评分点分值%s: Word/Excel/PPT %g + 基本操作 %g + 上网 %g + 邮件 %g = %g 分（%s）"
+        % (scope, docs, base, inet, out, total,
+           "选择题 20 分另计" if "choice" in sel else "选择题本次未作答"))
+    log("文件级可得分上限%s: 约 %g 分；软件内状态项: 浏览网页 %g 分、收发邮件/通讯簿 %g 分"
+        % (scope, total - missing - brows, brows, missing))
+    if restricted:
+        log("  以上仅统计所选题型；当前卷整卷合计与控分基线见上方「题型/控分方案」日志。")
     if plan:
-        if plan.get("excluded_types"):
-            log("题型选择: 只作答 %s；不作答 %s"
-                % (types_desc(set(plan["types"])), types_desc(set(plan["excluded_types"]))))
         if plan.get("target") is None:
             log("预计: 操作题 %g 分%s -> 预计总分 %g 分"
                 % (plan["predicted"],
@@ -2084,6 +2112,9 @@ def main(argv=None):
                          "ppt(演示文稿),base(基本操作),internet(上网),outlook(邮件)；"
                          "也可用中文名或 all；默认全部作答")
     a = ap.parse_args(argv)
+    if a.no_choice and a.choice_only:
+        log("参数冲突：--no-choice（不点选选择题）与 --choice-only（只点选选择题）不能同时使用。")
+        return 2
     try:
         types = parse_answer_types(a.answer_types)
     except ValueError as e:
@@ -2139,6 +2170,11 @@ def main(argv=None):
         return 2
     if a.choice_only:
         log("仅作答选择题模式（不写操作题文件、不做备份）。")
+        if a.target_score is not None:
+            log("提示: 仅选择题模式固定作答 20 题，--target-score 不生效；"
+                "如需控分请用常规模式并勾选选择题。")
+        if a.answer_types is not None:
+            log("提示: 仅选择题模式下 --answer-types 不生效（固定只作答选择题）。")
         if a.dry_run:
             bank_n, _bt, _alt = load_choice_bank(root)
             log("软件目录: %s" % root)
@@ -2200,14 +2236,19 @@ def main(argv=None):
     skip_inet_all = "internet" not in types
     skip_outlook_all = "outlook" not in types
 
-    backup = None if (a.dry_run or a.no_backup) else make_backup(cand, a.dry_run)
+    need_backup = bool(types & FILE_TYPES)
+    backup = None
+    if need_backup and not (a.dry_run or a.no_backup):
+        backup = make_backup(cand, False)
     if backup:
         log("覆盖前备份: %s" % backup)
-    elif not a.dry_run and not a.no_backup:
+    elif need_backup and not a.dry_run and not a.no_backup:
         log("\n已中止：没有生成可回滚的备份，未对考生文件夹做任何修改。")
         log("请先排除上面的备份失败原因（常见于文件被 Word/考试软件占用或磁盘空间不足）。")
         log("若确认不需要回滚，可加 --no-backup 重跑——此时基本操作题的删除/移动/改名将无法恢复。")
         return 5
+    elif not need_backup and not a.dry_run:
+        log("备份: 本次只作答选择题，无文件写入，按需跳过全量备份。")
 
     try:
         apply_doc_answers(root, exam, cand, a.dry_run, doc_skip)
@@ -2372,7 +2413,8 @@ def run_gui():
     ttk.Label(outer, text="NCRE 一级 MS Office · 模拟考场离线答题",
               font=(fam, 14, "bold")).pack(anchor="w")
     ttk.Label(outer, foreground="#555",
-              text="选择要作答的题型，可填写最终需要的分数；修改考生文件夹前会自动全量备份。").pack(anchor="w", pady=(2, 10))
+              text="选择要作答的题型，可填写最终需要的分数；涉及文件写入时会自动全量备份"
+                   "（只勾选选择题则不备份）。").pack(anchor="w", pady=(2, 10))
 
     # ① 题型选择
     lf1 = ttk.LabelFrame(outer, text=" ① 选择要作答的题型（不勾的题型整题不做） ", padding=(12, 8))
@@ -2579,7 +2621,10 @@ def run_gui():
         if dry:
             argv.append("--dry-run")
         else:
-            msg = "将按所选题型修改考生文件夹（修改前自动全量备份）。"
+            if set(sel) & FILE_TYPES:
+                msg = "将按所选题型修改考生文件夹（修改前自动全量备份）。"
+            else:
+                msg = "本次只作答选择题，不写操作题文件、无需全量备份。"
             if "choice" in sel:
                 msg += ("\n\n写入操作题后脚本会等待选择题界面：请在考试软件里点「选择题 → 开始答题」，"
                         "脚本会自动点选（期间请勿动鼠标）。")
