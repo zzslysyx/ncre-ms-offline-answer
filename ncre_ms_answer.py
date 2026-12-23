@@ -6,8 +6,18 @@ NCRE 一级 MS Office（汪老师的个人课堂 / NCREOneProject）模拟考场
 
 作用
 ----
-在**不启动考试软件、不打开 Office、不联网**的前提下，直接把「模拟考场」当前这套卷子
-除选择题以外的操作题答案写到考生文件夹里，之后回到软件点「交卷/评分」即可。
+在**不启动考试软件、不打开 Office、不联网**的前提下，把「模拟考场」当前这套卷子
+的操作题答案直接写到考生文件夹里，并在考试软件里进入「选择题」作答界面时自动点选
+20 道选择题；之后回到软件点「交卷/评分」即可。
+
+选择题（20 分）说明
+------------------
+考试软件的选择题作答界面是一个全屏窗口（右上角「结束选择题」、底部题号 1..20、
+四个单选项 A/B/C/D）。软件本身不把已选项落盘，因此无法靠写文件完成，只能模拟鼠标点选。
+脚本只读扫描安装目录 UserData\\ChooseFile\\*.xml（MS1..4.xml、MSCH1..40.xml）建立
+「(题干, A/B/C/D 选项文本) -> 正确字母」对照表（按题干+选项匹配，避免同名题干冲突），
+默认在写完操作题答案后进入监听：等你打开「选择题 -> 开始答题」，逐题点选正确选项，
+点「结束选择题」并在确认框点「确定」。可用 --no-choice 关闭监听、--choice-only 只做选择题。
 
 原理
 ----
@@ -33,7 +43,8 @@ NCRE 一级 MS Office（汪老师的个人课堂 / NCREOneProject）模拟考场
     4) 邮件题：按 AOutLook.xml 落地要求保存/插入的附件文件；
        收信、发信、通讯簿这类需要软件内"仿真 IE / 仿真 Outlook"状态的项目，
        脚本无法伪造，会明确列出剩余分值和操作步骤。
-    5) 选择题：完全不读取、不修改 UserData\\ChooseFile 与 PracticeInfo.xml。
+    5) 选择题：只读 UserData\\ChooseFile\\*.xml 建答案表，等考试软件打开选择题作答
+       窗口后自动鼠标点选；不修改题库文件与 PracticeInfo.xml。
 
 用法
 ----
@@ -51,9 +62,12 @@ NCRE 一级 MS Office（汪老师的个人课堂 / NCREOneProject）模拟考场
     python ncre_ms_answer.py --root ... --candidate ...
     python ncre_ms_answer.py --no-backup          # 不做覆盖前全量备份
     python ncre_ms_answer.py --txt-encoding utf-8-sig   # 上网题文本改用 UTF-8 BOM
-    python ncre_ms_answer.py --target-score 60    # 控分：故意放弃部分得分点，使操作题预计得分不超过 60
-                                                  #（可放弃单元：整题型 Word/Excel/PPT、单条基本操作、
-                                                  # 单条上网题保存；软件内状态项本就不可文件覆盖）
+    python ncre_ms_answer.py --target-score 60    # 控分：目标整卷总分（含选择题 20 分）。
+                                                  # 先确定选择题作答几题（0..20），再故意放弃部分操作题
+                                                  # 得分单元（整题型/单条基本操作/单条上网题保存），
+                                                  # 使预计总分不超过 S 且尽量接近 S
+    python ncre_ms_answer.py --no-choice          # 不自动作答选择题（只写操作题文件）
+    python ncre_ms_answer.py --choice-only        # 只监听并自动点选选择题，不写操作题文件
 
 执行前默认把整个考生文件夹全量备份到 WEXAM\\_答案备份_<时间戳>（不在考生目录内），
 可完整回滚基本操作题的删除/移动/重命名；备份失败即中止，不对考生文件夹做任何修改。
@@ -72,6 +86,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import zipfile
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
@@ -514,10 +529,50 @@ def build_score_units(sps):
     return units
 
 
-def plan_score_control(sps, target):
-    """按目标操作题总分挑出要放弃的得分单元（子集和：放弃总分 >= 需要扣的分且尽量小）。
+def _solve_op_units(baseline, units, target):
+    """在操作题可控单元里做 0.1 分子集和，返回 (drop, sel, predicted, note)。"""
+    if target >= baseline - 1e-9:
+        return 0.0, [], round(baseline, 2), ""
+    need = int(round((baseline - target) * 10))
+    dp = {0: []}
+    for idx, u in enumerate(units):
+        w = int(round(u["score"] * 10))
+        if w <= 0:
+            continue
+        nd = dict(dp)
+        for s, sel in dp.items():
+            ns = s + w
+            if ns not in nd:
+                nd[ns] = sel + [idx]
+        dp = nd
+    cands = [(s, sel) for s, sel in dp.items() if s >= need]
+    note = ""
+    if cands:
+        best_s, sel = min(cands, key=lambda x: (x[0], len(x[1])))
+    else:
+        best_s, sel = max(dp.items(), key=lambda x: x[0])
+        note = "可控得分点不足以压到目标分，已放弃全部可控得分点"
+    drop = round(best_s / 10.0, 2)
+    return drop, sel, round(baseline - drop, 2), note
 
-    返回 plan 字典；predicted 为预计操作题得分（不含选择题 20 分）。
+
+def _apply_skip(plan, units, sel):
+    plan["skipped"] = [units[i] for i in sel]
+    for u in plan["skipped"]:
+        if u["kind"] == "doc":
+            plan["skip"]["doc"].add(u["cat"])
+        elif u["kind"] == "base":
+            plan["skip"]["base"].add(u["idx"])
+        elif u["kind"] == "inet":
+            plan["skip"]["inet"].add(u["key"])
+
+
+def plan_score_control(sps, target, choice_enabled=True):
+    """按目标整卷总分挑选要放弃的得分单元（子集和，尽量贴近目标且不超过）。
+
+    choice_enabled=True：总分含选择题 20 分。枚举选择题作答 0..20 题，其余操作题用
+    0.1 分子集和扣分，选预计总分 <= 目标且最接近的方案；choice_enabled=False：选择题
+    不参与，只对操作题部分控分（兼容旧版）。
     """
     full = 0.0
     for cat in ("doc", "base", "internet", "outlook"):
@@ -532,57 +587,79 @@ def plan_score_control(sps, target):
     units = build_score_units(sps)
     plan = {"target": target, "full": full, "state": state, "brows": brows,
             "baseline": baseline, "units": units, "skipped": [], "drop": 0.0,
-            "predicted": baseline,
+            "predicted": baseline, "total_predicted": baseline,
+            "choice": 0, "choice_skip": 20, "choice_enabled": bool(choice_enabled),
             "skip": {"doc": set(), "base": set(), "inet": set()}, "note": ""}
     if target < 0:
         plan["note"] = "目标分为负，按 0 处理"
         target = 0
         plan["target"] = 0
-    if target >= baseline - 1e-9:
-        plan["note"] = ("目标分不低于文件级可得分上限 %g，不放弃任何得分点" % baseline
-                        if target > baseline + 1e-9 else "目标分等于可得分上限，不放弃得分点")
+
+    if not choice_enabled:
+        drop, sel, pred, note = _solve_op_units(baseline, units, target)
+        plan["drop"] = drop
+        plan["predicted"] = pred
+        plan["total_predicted"] = pred
+        plan["note"] = note
+        _apply_skip(plan, units, sel)
         return plan
-    need = int(round((baseline - target) * 10))
-    dp = {0: []}
-    for idx, u in enumerate(units):
-        w = int(round(u["score"] * 10))
-        if w <= 0:
-            continue
-        nd = dict(dp)
-        for s, sel in dp.items():
-            ns = s + w
-            if ns not in nd:
-                nd[ns] = sel + [idx]
-        dp = nd
-    cands = [(s, sel) for s, sel in dp.items() if s >= need]
-    if cands:
-        best_s, sel = min(cands, key=lambda x: (x[0], len(x[1])))
+
+    max_total = round(baseline + CHOICE_FULL, 2)
+    if target >= max_total - 1e-9:
+        plan["choice"] = 20
+        plan["choice_skip"] = 0
+        plan["total_predicted"] = max_total
+        plan["note"] = ("目标分不低于整卷可得分上限 %g，不放弃任何得分点" % max_total
+                        if target > max_total + 1e-9
+                        else "目标分等于整卷可得分上限，不放弃得分点")
+        return plan
+
+    best = None       # (total, n_ans, drop, sel, op_pred, note)
+    fallback = None   # 连 0 分都压不到时，取总分最低方案
+    for n_ans in range(20, -1, -1):
+        drop, sel, op_pred, note = _solve_op_units(baseline, units, target - n_ans)
+        total = round(n_ans + op_pred, 2)
+        if total <= target + 1e-9:
+            if best is None or (total, n_ans) > (best[0], best[1]):
+                best = (total, n_ans, drop, sel, op_pred, note)
+        if fallback is None or (total, -n_ans) < (fallback[0], -fallback[1]):
+            fallback = (total, n_ans, drop, sel, op_pred, note)
+    if best is None:
+        total, n_ans, drop, sel, op_pred, _note = fallback
+        note = "可控得分点不足以压到目标分，已尽量压到预计总分 %g 分" % total
     else:
-        best_s, sel = max(dp.items(), key=lambda x: x[0])
-        plan["note"] = "可控得分点不足以压到目标分，已放弃全部可控得分点"
-    plan["skipped"] = [units[i] for i in sel]
-    plan["drop"] = round(best_s / 10.0, 2)
-    plan["predicted"] = round(baseline - plan["drop"], 2)
-    for u in plan["skipped"]:
-        if u["kind"] == "doc":
-            plan["skip"]["doc"].add(u["cat"])
-        elif u["kind"] == "base":
-            plan["skip"]["base"].add(u["idx"])
-        elif u["kind"] == "inet":
-            plan["skip"]["inet"].add(u["key"])
+        total, n_ans, drop, sel, op_pred, note = best
+    if n_ans < 20:
+        extra = "选择题只作答前 %d 题、其余 %d 题留空" % (n_ans, 20 - n_ans)
+        note = (note + "；" if note else "") + extra
+    plan["choice"] = n_ans
+    plan["choice_skip"] = 20 - n_ans
+    plan["drop"] = drop
+    plan["predicted"] = op_pred
+    plan["total_predicted"] = round(total, 2)
+    plan["note"] = note
+    _apply_skip(plan, units, sel)
     return plan
 
 
 def log_score_plan(plan):
-    log("控分目标: %g 分（操作题部分，不含选择题 20 分）" % plan["target"])
+    if plan.get("choice_enabled"):
+        log("控分目标: %g 分（整卷总分，含选择题 20 分）" % plan["target"])
+    else:
+        log("控分目标: %g 分（操作题部分，不含选择题 20 分）" % plan["target"])
     log("  当前卷评分点合计 %g 分；其中软件内状态项 %g 分、浏览网页 %g 分本就无法文件覆盖，"
         "文件级可得分上限 %g 分" % (plan["full"], plan["state"], plan["brows"], plan["baseline"]))
+    if plan.get("choice_enabled"):
+        log("  选择题：自动作答 %d/20 题（%g 分），其余 %d 题留空"
+            % (plan["choice"], plan["choice"], plan["choice_skip"]))
     if plan["skipped"]:
-        log("  控分方案: 主动放弃 %g 分 -> 预计操作题得分 %g 分" % (plan["drop"], plan["predicted"]))
+        log("  控分方案: 操作题主动放弃 %g 分 -> 预计操作题 %g 分；预计总分 %g 分"
+            % (plan["drop"], plan["predicted"], plan["total_predicted"]))
         for u in plan["skipped"]:
             log("      - 放弃 %g 分：%s" % (u["score"], u["label"]))
     else:
-        log("  控分方案: 不放弃得分点 -> 预计操作题得分 %g 分" % plan["predicted"])
+        log("  控分方案: 操作题不放弃得分点 -> 预计操作题 %g 分；预计总分 %g 分"
+            % (plan["predicted"], plan["total_predicted"]))
     if plan["note"]:
         log("  说明: %s" % plan["note"])
 
@@ -1283,6 +1360,493 @@ def apply_outlook(root, exam, cand, sps, dry):
 # --------------------------------------------------------------------------- #
 # 报告
 # --------------------------------------------------------------------------- #
+# ============================================================================
+# 选择题自动作答（只读题库 + 模拟鼠标点选考试软件的选择题窗口）
+# ============================================================================
+CHOICE_FULL = 20.0
+_U = None
+_UT = None
+_WNDENUMPROC = None
+
+
+def _choice_norm(s):
+    return re.sub(r"\s+", "", s or "")
+
+
+def _choice_core(s):
+    return re.sub(r"[\W_]+", "", s or "", flags=re.UNICODE)
+
+
+def _choice_opt(s):
+    s = _choice_norm(s)
+    return re.sub(r"^[A-Da-d][）)．.、:：]\s*", "", s)
+
+
+def load_choice_bank(root):
+    """只读扫描 UserData\\ChooseFile\\*.xml，建立选择题答案表。
+
+    返回 (bank, by_title, alt)：
+      bank[(规范化题干, (A,B,C,D 选项))] = 'A'..'D'
+      alt[...] 用去掉标点后的题干/选项再建一份索引，容错全半角标点差异
+      by_title[题干] = {'A'..'D'}，仅在题干唯一对应一个答案时用于兜底
+    """
+    base = os.path.join(root, "UserData", "ChooseFile")
+    bank, by_title, alt = {}, defaultdict(set), {}
+    if not os.path.isdir(base):
+        return bank, by_title, alt
+    rx = re.compile(r"<ChooseQuestion>(.*?)</ChooseQuestion>", re.S)
+    for fn in sorted(os.listdir(base)):
+        if not fn.lower().endswith(".xml"):
+            continue
+        try:
+            with open(os.path.join(base, fn), "rb") as f:
+                s = f.read().decode("utf-8", "ignore")
+        except Exception:
+            continue
+        for q in rx.findall(s):
+            def _tag(name, q=q):
+                m = re.search(r"<%s>(.*?)</%s>" % (name, name), q, re.S)
+                return m.group(1) if m else ""
+
+            c = _tag("Correct_option").strip()
+            if not c:
+                continue
+            try:
+                ans = chr(int(c))
+            except ValueError:
+                continue
+            if ans not in "ABCD":
+                continue
+            title = _choice_norm(_tag("QuestionTitle"))
+            if not title:
+                continue
+            opts = tuple(_choice_opt(_tag(k + "_Option")) for k in "ABCD")
+            bank[(title, opts)] = ans
+            by_title[title].add(ans)
+            akey = (_choice_core(title), tuple(_choice_core(x) for x in opts))
+            if akey not in alt:
+                alt[akey] = ans
+            elif alt[akey] != ans:
+                alt[akey] = None
+    return bank, by_title, alt
+
+
+def _choice_lookup(bank, by_title, alt, title, opts):
+    t = _choice_norm(title)
+    ot = tuple(opts)
+    if all(ot):
+        ans = bank.get((t, ot))
+        if ans:
+            return ans, ""
+        ans = alt.get((_choice_core(t), tuple(_choice_core(x) for x in ot)))
+        if ans:
+            return ans, "去标点匹配"
+    cand = by_title.get(t)
+    if cand and len(cand) == 1:
+        return next(iter(cand)), "仅题干匹配"
+    return None, ""
+
+
+def _init_win():
+    global _U, _UT, _WNDENUMPROC
+    if _U is not None:
+        return _U
+    if os.name != "nt":
+        return None
+    import ctypes.wintypes as wt
+    u = ctypes.windll.user32
+    try:
+        u.SetProcessDPIAware()
+    except Exception:
+        pass
+    _WNDENUMPROC = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+    u.EnumWindows.argtypes = [_WNDENUMPROC, wt.LPARAM]
+    u.EnumWindows.restype = wt.BOOL
+    u.EnumChildWindows.argtypes = [wt.HWND, _WNDENUMPROC, wt.LPARAM]
+    u.EnumChildWindows.restype = wt.BOOL
+    u.SendMessageW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
+    u.SendMessageW.restype = ctypes.c_ssize_t
+    u.GetWindowRect.argtypes = [wt.HWND, ctypes.POINTER(wt.RECT)]
+    u.GetWindowRect.restype = wt.BOOL
+    u.GetClassNameW.argtypes = [wt.HWND, wt.LPWSTR, ctypes.c_int]
+    u.GetClassNameW.restype = ctypes.c_int
+    u.GetWindowTextW.argtypes = [wt.HWND, wt.LPWSTR, ctypes.c_int]
+    u.GetWindowTextW.restype = ctypes.c_int
+    u.GetWindowTextLengthW.argtypes = [wt.HWND]
+    u.GetWindowTextLengthW.restype = ctypes.c_int
+    u.IsWindowVisible.argtypes = [wt.HWND]
+    u.IsWindowVisible.restype = wt.BOOL
+    u.IsWindow.argtypes = [wt.HWND]
+    u.IsWindow.restype = wt.BOOL
+    u.SetForegroundWindow.argtypes = [wt.HWND]
+    u.SetForegroundWindow.restype = wt.BOOL
+    u.SetWindowPos.argtypes = [wt.HWND, wt.HWND, ctypes.c_int, ctypes.c_int,
+                               ctypes.c_int, ctypes.c_int, wt.UINT]
+    u.SetWindowPos.restype = wt.BOOL
+    u.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
+    u.SetCursorPos.restype = wt.BOOL
+    u.mouse_event.argtypes = [wt.DWORD, wt.DWORD, wt.DWORD, wt.DWORD, ctypes.c_size_t]
+    u.mouse_event.restype = None
+    _U = u
+    _UT = wt
+    return u
+
+
+def _win_children(h):
+    u = _init_win()
+    out = []
+
+    def _cb(k, l):
+        out.append(k)
+        return True
+
+    cb = _WNDENUMPROC(_cb)
+    u.EnumChildWindows(h, cb, 0)
+    return out
+
+
+def _top_windows():
+    u = _init_win()
+    out = []
+
+    def _cb(h, l):
+        if u.IsWindowVisible(h):
+            out.append(h)
+        return True
+
+    cb = _WNDENUMPROC(_cb)
+    u.EnumWindows(cb, 0)
+    return out
+
+
+def _wclass(h):
+    buf = ctypes.create_unicode_buffer(256)
+    _U.GetClassNameW(h, buf, 256)
+    return buf.value
+
+
+def _wtitle(h):
+    n = _U.GetWindowTextLengthW(h)
+    buf = ctypes.create_unicode_buffer(max(n + 2, 8))
+    _U.GetWindowTextW(h, buf, len(buf))
+    return buf.value
+
+
+def _wtext(h):
+    n = int(_U.SendMessageW(h, 0x000E, 0, 0))
+    if n <= 0:
+        n = 256
+    n = min(max(n + 2, 64), 65536)
+    buf = ctypes.create_unicode_buffer(n)
+    _U.SendMessageW(h, 0x000D, n, ctypes.addressof(buf))
+    return buf.value
+
+
+def _wrect(h):
+    r = _UT.RECT()
+    _U.GetWindowRect(h, ctypes.byref(r))
+    return r.left, r.top, r.right - r.left, r.bottom - r.top
+
+
+def _is_visible(h):
+    return bool(h) and bool(_U.IsWindowVisible(h))
+
+
+def _click_xy(x, y):
+    _U.SetCursorPos(int(x), int(y))
+    time.sleep(0.08)
+    _U.mouse_event(0x0002, 0, 0, 0, 0)
+    time.sleep(0.05)
+    _U.mouse_event(0x0004, 0, 0, 0, 0)
+
+
+def _click_hwnd(h):
+    l, t, w, hh = _wrect(h)
+    if w <= 0 or hh <= 0:
+        return False
+    _click_xy(l + w // 2, t + hh // 2)
+    return True
+
+
+def _force_front(h):
+    try:
+        top = ctypes.c_void_p(-1 & ((1 << (8 * ctypes.sizeof(ctypes.c_void_p))) - 1))
+        _U.SetWindowPos(h, top, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)
+    except Exception:
+        pass
+    try:
+        _U.SetForegroundWindow(h)
+    except Exception:
+        pass
+    time.sleep(0.12)
+
+
+def _find_choice_window():
+    u = _init_win()
+    if not u:
+        return None
+    for h in _top_windows():
+        try:
+            for k in _win_children(h):
+                if "BUTTON" in _wclass(k) and _wtext(k).strip() == "结束选择题":
+                    return h
+        except Exception:
+            continue
+    return None
+
+
+def _find_dialog(sub):
+    for h in _top_windows():
+        try:
+            if sub in _wtitle(h):
+                return h
+        except Exception:
+            continue
+    return None
+
+
+def _read_choice_view(win):
+    kids = _win_children(win)
+    wl, wt0, ww, wh = _wrect(win)
+    qnum, title = None, ""
+    opts, buttons = {}, {}
+    for k in kids:
+        cls = _wclass(k)
+        txt = _wtext(k)
+        if "RichEdit" in cls and not title:
+            l, t, w, h = _wrect(k)
+            if w > 150 and h < 160 and txt.strip():
+                title = txt.strip()
+        if "BUTTON" in cls:
+            t2 = txt.strip()
+            if t2 in ("上一题", "下一题", "结束选择题", "确定", "取消"):
+                buttons.setdefault(t2, k)
+            m = re.match(r"^([A-Da-d])\s*[）)．.、:：]", t2)
+            if m:
+                opts[m.group(1).upper()] = (_choice_opt(t2), k)
+        elif "STATIC" in cls and qnum is None:
+            t2 = txt.strip()
+            if t2.isdigit() and 1 <= int(t2) <= 30:
+                l, t, w, h = _wrect(k)
+                if l < wl + ww * 0.12 and wt0 + wh * 0.05 < t < wt0 + wh * 0.35:
+                    qnum = int(t2)
+    return {"qnum": qnum, "title": title, "opts": opts,
+            "buttons": buttons, "kids": kids}
+
+
+def _read_choice_dialog(dlg):
+    info = {"unans": None, "total": None, "buttons": {}, "kids": None}
+    kids = _win_children(dlg)
+    info["kids"] = kids
+    for k in kids:
+        cls = _wclass(k)
+        txt = _wtext(k).strip()
+        if "BUTTON" in cls and txt in ("确定", "取消"):
+            info["buttons"][txt] = k
+        m = re.search(r"共有\s*(\d+)\s*题未作答", txt)
+        if m:
+            info["unans"] = int(m.group(1))
+        m2 = re.search(r"总题量[：:\s]*\[?\s*(\d+)", txt)
+        if m2:
+            info["total"] = int(m2.group(1))
+    return info
+
+
+def _wait_dialog(timeout):
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        dlg = _find_dialog("作答进度")
+        if dlg:
+            return dlg
+        time.sleep(0.15)
+    return None
+
+
+def _answer_pass(win, bank, by_title, alt, limit, log):
+    """从第 1 题顺序点选到第 limit 题；每题选项连点两次防漏点。"""
+    _force_front(win)
+    view = _read_choice_view(win)
+    for _ in range(35):
+        if view["qnum"] == 1:
+            break
+        btn = view["buttons"].get("上一题")
+        if not btn:
+            break
+        old = view["qnum"]
+        _click_hwnd(btn)
+        t0 = time.time()
+        while time.time() - t0 < 1.2:
+            time.sleep(0.12)
+            view = _read_choice_view(win)
+            if view["qnum"] != old:
+                break
+    if view["qnum"] != 1:
+        log("  提示: 未能回到第 1 题（当前题号 %s），从当前题继续。" % view["qnum"])
+    answered, unknown = 0, []
+    stuck = 0
+    while True:
+        view = _read_choice_view(win)
+        q = view["qnum"]
+        if q is None:
+            stuck += 1
+            if stuck > 15:
+                log("  第 %d 题读不到题号，停止本轮。" % (answered + 1))
+                break
+            time.sleep(0.15)
+            continue
+        if q > limit:
+            break
+        ans, why = _choice_lookup(bank, by_title, alt, view["title"],
+                                  [view["opts"].get(L, ("", None))[0] for L in "ABCD"])
+        if ans and ans in view["opts"]:
+            h = view["opts"][ans][1]
+            _click_hwnd(h)
+            time.sleep(0.32)
+            _click_hwnd(h)
+            time.sleep(0.28)
+            answered += 1
+            log("  第 %02d 题 -> %s%s" % (q, ans, "（%s）" % why if why else ""))
+        else:
+            unknown.append(q)
+            log("  第 %02d 题 -> 未在题库匹配到唯一答案，保持原样：%s"
+                % (q, view["title"][:38]))
+        if q >= limit:
+            break
+        nxt = view["buttons"].get("下一题")
+        if not nxt:
+            break
+        old = q
+        _click_hwnd(nxt)
+        moved = False
+        t0 = time.time()
+        while time.time() - t0 < 1.6:
+            time.sleep(0.15)
+            if _read_choice_view(win)["qnum"] != old:
+                moved = True
+                break
+        if not moved:
+            _click_hwnd(nxt)
+            time.sleep(0.45)
+    return {"answered": answered, "unknown": unknown}
+
+
+def _solve_choice(win, bank, by_title, alt, limit, log):
+    """作答、结束选择题并在应答进度框确认；漏点会自动重试最多 3 轮。"""
+    total_q = 20
+    last = {"ok": False, "answered": 0, "unans": None, "rounds": 0}
+    for attempt in range(1, 4):
+        if limit > 0:
+            log("选择题自动点选：第 %d 轮（计划作答前 %d 题，其余留空）..." % (attempt, limit))
+            st = _answer_pass(win, bank, by_title, alt, limit, log)
+        else:
+            st = {"answered": 0, "unknown": []}
+        last["rounds"] = attempt
+        last["answered"] = st["answered"]
+        _force_front(win)
+        view = _read_choice_view(win)
+        end = view["buttons"].get("结束选择题")
+        if not end:
+            log("  找不到「结束选择题」按钮，停止选择题自动作答。")
+            return last
+        _click_hwnd(end)
+        dlg = _wait_dialog(4.0)
+        if not dlg:
+            if not _is_visible(win):
+                log("选择题作答完成（窗口已关闭）：本轮点选 %d 题。" % st["answered"])
+                last.update({"ok": True, "answered": st["answered"], "unans": 0})
+                return last
+            time.sleep(0.6)
+            dlg = _wait_dialog(1.0)
+            if not dlg:
+                log("  点击「结束选择题」后未出现确认框，窗口仍存在，请人工检查。")
+                return last
+        _force_front(dlg)
+        info = _read_choice_dialog(dlg)
+        n = info["unans"]
+        if n is None:
+            n = 0
+        tq = info["total"] or total_q
+        expect_blank = max(0, tq - limit)
+        log("  作答进度确认框：共 %d 题，未作答 %d 题（应留空 %d 题）" % (tq, n, expect_blank))
+        if n <= expect_blank:
+            btn = info["buttons"].get("确定")
+            if btn:
+                _click_hwnd(btn)
+            time.sleep(0.6)
+            for _ in range(25):
+                if not _is_visible(win) and not _is_visible(dlg):
+                    break
+                time.sleep(0.2)
+            ok = not _is_visible(win)
+            actu = max(0, tq - n)
+            log("选择题自动作答完成：实际已作答 %d/%d 题，未作答 %d 题（预计选择题 %d 分）。"
+                % (actu, tq, n, actu))
+            last.update({"ok": ok, "answered": actu, "unans": n})
+            return last
+        if attempt < 3:
+            log("  本轮有 %d 题点击未生效（多于应留空），点「取消」重试..." % (n - expect_blank))
+            btn = info["buttons"].get("取消")
+            if btn:
+                _click_hwnd(btn)
+            time.sleep(0.45)
+            for _ in range(15):
+                if not _is_visible(dlg):
+                    break
+                time.sleep(0.15)
+            continue
+        log("  重试 3 轮后仍有 %d 题未作答（多于应留空），按当前状态确认结束。" % n)
+        btn = info["buttons"].get("确定")
+        if btn:
+            _click_hwnd(btn)
+        time.sleep(0.6)
+        for _ in range(25):
+            if not _is_visible(win) and not _is_visible(dlg):
+                break
+            time.sleep(0.2)
+        ok = not _is_visible(win)
+        actu = max(0, tq - n)
+        last.update({"ok": ok, "answered": actu, "unans": n})
+        return last
+    return last
+
+
+def watch_choice(root, limit=20, timeout=0, log=log):
+    """等待考试软件打开选择题窗口并自动点选前 limit 题。"""
+    u = _init_win()
+    if not u:
+        log("选择题自动作答仅支持 Windows。")
+        return {"ok": False, "reason": "非 Windows"}
+    limit = max(0, min(20, int(limit)))
+    bank, by_title, alt = load_choice_bank(root)
+    if not bank:
+        log("未找到选择题题库（%s\\UserData\\ChooseFile\\*.xml 为空），无法自动作答选择题。"
+            % root)
+        return {"ok": False, "reason": "无选择题库"}
+    log("选择题题库: 只读加载 %d 条，按题干+选项匹配答案" % len(bank))
+    if timeout and timeout > 0:
+        log("等待进入「选择题」作答界面（最多等 %d 秒，Ctrl+C 可取消）..." % timeout)
+    else:
+        log("等待进入「选择题」作答界面（不限时，Ctrl+C 可取消等待）...")
+    log("  请在考试软件里依次点击：选择题 -> 开始答题；脚本会自动点选并结束选择题。")
+    t0 = time.time()
+    win = None
+    while True:
+        win = _find_choice_window()
+        if win:
+            break
+        if timeout and timeout > 0 and time.time() - t0 > timeout:
+            log("等待超时：%d 秒内未发现选择题作答窗口，选择题未作答。" % timeout)
+            return {"ok": False, "reason": "timeout"}
+        time.sleep(0.3)
+    log("发现选择题作答窗口，开始自动点选（计划作答 %d/20 题）..." % limit)
+    try:
+        res = _solve_choice(win, bank, by_title, alt, limit, log)
+    except Exception as e:
+        log("选择题自动作答出错: %s" % e)
+        return {"ok": False, "reason": str(e)}
+    return res
+
+
 def report(root, exam, cand, sps, todo_outlook, dry, plan=None):
     docs = sum(float(field(sp, "strfen", "0") or 0) for sp in sps.get("doc", []))
     base = sum(float(field(sp, "strfen", "0") or 0) for sp in sps.get("base", []))
@@ -1293,23 +1857,30 @@ def report(root, exam, cand, sps, todo_outlook, dry, plan=None):
                 if field(sp, "strPoint") == "WebPage_Brows")
     log("\n" + "=" * 66)
     log("卷号: %s   考生文件夹: %s" % (exam_desc(exam), cand))
-    log("评分点分值: Word/Excel/PPT %g + 基本操作 %g + 上网 %g + 邮件 %g = %g 分（选择题 20 分未触碰）"
+    log("评分点分值: Word/Excel/PPT %g + 基本操作 %g + 上网 %g + 邮件 %g = %g 分（选择题 20 分另由自动点选）"
         % (docs, base, inet, out, docs + base + inet + out))
     log("文件级可覆盖: 约 %g 分；软件内状态项: 浏览网页 %g 分、收发邮件/通讯簿 %g 分"
         % (docs + base + inet + out - missing - brows, brows, missing))
     if plan:
-        if plan["skipped"]:
-            log("控分: 目标 %g 分，已主动放弃 %g 分（%s）-> 预计操作题得分 %g 分"
-                % (plan["target"], plan["drop"],
-                   "；".join(u["label"] for u in plan["skipped"]), plan["predicted"]))
+        if plan.get("choice_enabled"):
+            log("控分: 目标总分 %g 分；选择题作答 %d/20 题（%g 分），操作题放弃 %g 分（%s）"
+                % (plan["target"], plan["choice"], plan["choice"], plan["drop"],
+                   "；".join(u["label"] for u in plan["skipped"]) or "无"))
+            log("  -> 预计操作题 %g 分 + 选择题 %g 分 = 预计总分 %g 分"
+                % (plan["predicted"], plan["choice"], plan["total_predicted"]))
         else:
-            log("控分: 目标 %g 分，未放弃任何得分点 -> 预计操作题得分 %g 分"
-                % (plan["target"], plan["predicted"]))
+            if plan["skipped"]:
+                log("控分: 目标操作题 %g 分，已主动放弃 %g 分（%s）-> 预计操作题得分 %g 分"
+                    % (plan["target"], plan["drop"],
+                       "；".join(u["label"] for u in plan["skipped"]), plan["predicted"]))
+            else:
+                log("控分: 目标操作题 %g 分，未放弃任何得分点 -> 预计操作题得分 %g 分"
+                    % (plan["target"], plan["predicted"]))
         if plan["note"]:
             log("控分说明: %s" % plan["note"])
-    log("选择题相关文件 (UserData\\ChooseFile, PracticeInfo.xml) 全程未读取、未修改。")
+    log("选择题: 只读扫描 UserData\\ChooseFile\\*.xml 建答案表；题库文件与 PracticeInfo.xml 不修改。")
     if dry:
-        log("*** 预览模式：以上动作均未执行 ***")
+        log("*** 预览模式：以上动作均未执行（也不会监听/点选选择题） ***")
     log("=" * 66)
 
 
@@ -1323,14 +1894,21 @@ def main():
                     help='按题型指定套号，如 "W=68,E=66,P=69,B=9,N=4"（W=Word E=Excel P=PPT '
                          'B=基本操作 N=上网/邮件；可只给部分，其余自动识别）')
     ap.add_argument("--target-score", type=float, metavar="S",
-                    help="控分：目标操作题总分（0..100，不含选择题 20 分）。脚本故意放弃部分得分单元"
-                         "（整题型/单条基本操作/单条上网题保存），使预计得分不超过 S 且尽量接近 S")
+                    help="控分：目标整卷总分（0..100，含选择题 20 分）。脚本自动决定选择题作答几题，"
+                         "并故意放弃部分操作题得分单元（整题型/单条基本操作/单条上网题保存），"
+                         "使预计总分不超过 S 且尽量接近 S")
     ap.add_argument("--dry-run", action="store_true", help="只预览，不写文件")
     ap.add_argument("--no-backup", action="store_true",
                     help="覆盖前不备份原文件（基本操作题的删除/移动/改名将无法回滚）")
     ap.add_argument("--browse", action="store_true", help="尝试访问 localhost 页面以留下浏览记录")
     ap.add_argument("--txt-encoding", choices=["gbk", "utf-8", "utf-8-sig"], default="gbk",
                     help="上网题保存的 txt/html 编码（默认 gbk；判分不匹配时试 utf-8-sig）")
+    ap.add_argument("--no-choice", action="store_true",
+                    help="不自动作答选择题（只写操作题文件，不等待/不点选选择题窗口）")
+    ap.add_argument("--choice-only", action="store_true",
+                    help="只等待并自动点选选择题，不写操作题文件、不做备份")
+    ap.add_argument("--choice-timeout", type=int, default=0, metavar="SEC",
+                    help="等待选择题作答窗口出现的超时秒数（默认 0=一直等，Ctrl+C 可取消）")
     ap.add_argument("--discover", action="store_true",
                     help="只打印自动探测到的盘符/题库/考生目录，不执行任何答题动作")
     a = ap.parse_args()
@@ -1338,7 +1916,10 @@ def main():
         log("--exam 需在 1..72 之间（题库只有 72 套评分点目录）。")
         return 2
     if a.target_score is not None and not (0 <= a.target_score <= 100):
-        log("--target-score 需在 0..100 之间（操作题部分，不含选择题 20 分）。")
+        if a.no_choice:
+            log("--target-score 需在 0..100 之间（--no-choice 下为操作题部分，不含选择题 20 分）。")
+        else:
+            log("--target-score 需在 0..100 之间（整卷总分，含选择题 20 分）。")
         return 2
     user_map = {}
     if a.exam_map:
@@ -1372,6 +1953,18 @@ def main():
     if not root or not _valid_root(root):
         log("找不到有效题库目录。请用 --root 指定软件安装目录（需含 Resour 与 XmlScorePoint，且 Resour 下有 MSW/MSE/MSP/MSB/MSI+三位编号+Que 目录）。")
         return 2
+    if a.choice_only:
+        log("仅作答选择题模式（不写操作题文件、不做备份）。")
+        if a.dry_run:
+            bank_n, _bt, _alt = load_choice_bank(root)
+            log("软件目录: %s" % root)
+            log("选择题题库: 只读加载 %d 条；预览模式不监听、不点选。" % len(bank_n))
+            return 0 if bank_n else 1
+        res = watch_choice(root, 20, a.choice_timeout)
+        if res.get("ok"):
+            return 0
+        log("选择题未完成: %s" % res.get("reason", "unknown"))
+        return 1
     cand, temp = find_candidate(root, a.candidate, a.wexam)
     if not cand or not os.path.isdir(cand):
         log("找不到考生文件夹。请用 --candidate 指定考生文件夹绝对路径")
@@ -1405,7 +1998,7 @@ def main():
         if not sps:
             log("控分: 当前卷找不到评分点 XML，无法计算分值，已忽略 --target-score。")
         else:
-            plan = plan_score_control(sps, a.target_score)
+            plan = plan_score_control(sps, a.target_score, choice_enabled=not a.no_choice)
             log_score_plan(plan)
     skip = plan["skip"] if plan else {"doc": set(), "base": set(), "inet": set()}
 
@@ -1424,6 +2017,18 @@ def main():
         apply_internet(root, exam, cand, sps, a.dry_run, a.browse, a.txt_encoding, skip["inet"])
         _done, todo = apply_outlook(root, exam, cand, sps, a.dry_run)
         report(root, exam, cand, sps, todo, a.dry_run, plan)
+        if a.dry_run or a.no_choice:
+            if a.no_choice:
+                log("已指定 --no-choice：不监听、不点选选择题。")
+            else:
+                log("预览模式：不监听、不点选选择题。")
+        else:
+            limit = plan["choice"] if plan else 20
+            log("")
+            log("-" * 66)
+            res = watch_choice(root, limit, a.choice_timeout)
+            if not res.get("ok"):
+                FAILURES.append("选择题自动作答未完成: %s" % (res.get("reason") or "未知原因"))
     except Exception as e:
         log("\n执行中断: %s" % e)
         return 4
