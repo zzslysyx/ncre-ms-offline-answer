@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NCRE 一级 MS Office 模拟考场离线答题脚本 · 完整总结报告（整合版）</title>
+<style>
+  :root{
+    --ink:#1c2530; --muted:#5c6b7a; --line:#e3e8ee; --bg:#f6f8fa; --card:#ffffff;
+    --accent:#1f5d8f; --accent-soft:#eaf2f9; --ok:#1a7f52; --ok-soft:#e8f5ee;
+    --warn:#b5730d; --warn-soft:#fdf3e2; --bad:#b5332e; --bad-soft:#fbeceb;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;padding:0;background:var(--bg);color:var(--ink);
+       font-family:"Microsoft YaHei","PingFang SC","Segoe UI",Arial,sans-serif;
+       line-height:1.75;font-size:15px}
+  .wrap{max-width:1000px;margin:0 auto;padding:0 24px 80px}
+  header{background:linear-gradient(135deg,#1f5d8f,#2d7ba8);color:#fff;padding:44px 24px 38px;margin-bottom:28px}
+  header .inner{max-width:1000px;margin:0 auto}
+  .eyebrow{font-size:13px;letter-spacing:2px;opacity:.85;margin-bottom:10px}
+  h1{font-size:28px;margin:0 0 12px;font-weight:600;line-height:1.4}
+  .sub{font-size:14px;opacity:.92;margin:0}
+  .meta{margin-top:20px;display:flex;flex-wrap:wrap;gap:10px}
+  .meta span{background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.22);
+             border-radius:4px;padding:4px 12px;font-size:12.5px}
+  h2{font-size:20px;margin:38px 0 14px;padding-left:12px;border-left:4px solid var(--accent);font-weight:600}
+  h3{font-size:16px;margin:26px 0 10px;color:var(--accent);font-weight:600}
+  h4{font-size:14.5px;margin:18px 0 8px;font-weight:600}
+  p{margin:10px 0}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:20px 24px;margin:16px 0}
+  .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:18px 0}
+  .kpi{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px 14px;text-align:center}
+  .kpi .v{font-size:26px;font-weight:700;color:var(--accent);line-height:1.3}
+  .kpi .l{font-size:12.5px;color:var(--muted);margin-top:4px}
+  table{width:100%;border-collapse:collapse;background:var(--card);font-size:13.5px;margin:14px 0}
+  th,td{border:1px solid var(--line);padding:9px 12px;text-align:left;vertical-align:top}
+  th{background:var(--accent-soft);color:var(--accent);font-weight:600;white-space:nowrap}
+  tbody tr:nth-child(even){background:#fafbfc}
+  code{font-family:Consolas,"Courier New",monospace;background:#f0f3f6;color:#24425c;
+       padding:1px 5px;border-radius:3px;font-size:12.8px}
+  pre{background:#1c2530;color:#e8eef4;border-radius:8px;padding:16px 20px;overflow-x:auto;
+      font-family:Consolas,"Courier New",monospace;font-size:13px;line-height:1.7}
+  pre code{background:none;color:inherit;padding:0}
+  ul,ol{padding-left:24px;margin:10px 0}
+  li{margin:5px 0}
+  .tag{display:inline-block;border-radius:3px;padding:1px 8px;font-size:12px;font-weight:600;white-space:nowrap}
+  .t-bad{background:var(--bad-soft);color:var(--bad)}
+  .t-mid{background:var(--warn-soft);color:var(--warn)}
+  .t-ok{background:var(--ok-soft);color:var(--ok)}
+  .t-info{background:var(--accent-soft);color:var(--accent)}
+  .note{border-left:4px solid var(--accent);background:var(--accent-soft);padding:12px 18px;border-radius:0 6px 6px 0;margin:16px 0}
+  .warn{border-left:4px solid var(--warn);background:var(--warn-soft);padding:12px 18px;border-radius:0 6px 6px 0;margin:16px 0}
+  .ok{border-left:4px solid var(--ok);background:var(--ok-soft);padding:12px 18px;border-radius:0 6px 6px 0;margin:16px 0}
+  .toc{columns:2;column-gap:32px;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:18px 24px}
+  .toc a{color:var(--accent);text-decoration:none;font-size:14px}
+  .toc a:hover{text-decoration:underline}
+  .toc li{margin:4px 0;break-inside:avoid}
+  .small{font-size:13px;color:var(--muted)}
+  footer{border-top:1px solid var(--line);margin-top:48px;padding-top:18px;color:var(--muted);font-size:13px}
+  @media print{body{background:#fff}header{background:#1f5d8f !important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+              .card,.kpi,table,pre{break-inside:avoid}h2{page-break-after:avoid}}
+  @media(max-width:700px){.kpis{grid-template-columns:repeat(2,1fr)}h1{font-size:22px}.toc{columns:1}}
+</style>
+</head>
+<body>
+<header><div class="inner">
+  <div class="eyebrow">整合版总结报告 / CONSOLIDATED REPORT</div>
+  <h1>NCRE 一级 MS Office 模拟考场<br>离线答题脚本 · 完整总结报告</h1>
+  <p class="sub">整合《总结报告》《第二轮代码审查报告》《界面与控分版审查报告》，并汇总 2026-12-23 全部修复、实测与复验记录</p>
+  <div class="meta">
+    <span>报告日期：2026-12-23</span>
+    <span>当前版本：ncre_ms_answer.py 2678 行 / 117,000 字节</span>
+    <span>状态：F1–F9 全部已修</span>
+    <span>仓库：zzslysyx/ncre-ms-offline-answer @ 4fdc39e</span>
+  </div>
+</div></header>
+
+<div class="wrap">
+
+<div class="warn">
+  <b>版本与阅读指引（先看这里）</b>
+  <p style="margin:6px 0">本文件是<b>唯一权威汇总</b>。原有的三份 HTML 报告均为开发过程中的历史快照，已在文件顶部标注「历史归档报告」，不再随源码更新；它们提到的 <b>752 行</b>、<b>第 8 套卷</b>、<b>「2 项待修复」</b>、<b>「F1–F9 建议修复顺序」</b> 等都是当时的状态。</p>
+  <p style="margin:6px 0">当前主脚本已发展到 <b>2678 行</b>，新增跨题型组合卷识别、题型选择、整卷控分、选择题界面自动点选、tkinter 图形界面、按需备份与报告口径修正；当前卷为<b>组合卷 MSW=55 / MSE=56 / MSP=52 / MSB=9 / MSI=5</b>。请按本文件的「当前版本」口径理解数字，历史数字仅作演进记录保留。</p>
+</div>
+
+<h2>目录</h2>
+<div class="toc"><ol>
+  <li><a href="#s1">结论摘要</a></li>
+  <li><a href="#s2">背景与目标</a></li>
+  <li><a href="#s3">系统逆向分析</a></li>
+  <li><a href="#s4">脚本设计与实现（当前版本）</a></li>
+  <li><a href="#s5">使用与分发</a></li>
+  <li><a href="#s6">审查与修复全记录</a></li>
+  <li><a href="#s7">验证与回归</a></li>
+  <li><a href="#s8">分值覆盖与剩余风险</a></li>
+  <li><a href="#s9">版本演进与副本一致性</a></li>
+  <li><a href="#s10">结论与操作建议</a></li>
+  <li><a href="#a1">附录 A：F1–F9 修复清单</a></li>
+  <li><a href="#a2">附录 B：关键命令速查</a></li>
+  <li><a href="#a3">附录 C：归档说明</a></li>
+</ol></div>
+
+<h2 id="s1">一、结论摘要</h2>
+<div class="kpis">
+  <div class="kpi"><div class="v">9+3+9</div><div class="l">三轮审查累计发现并处理的问题</div></div>
+  <div class="kpi"><div class="v">25,527</div><div class="l">控分方案全枚举，0 违例</div></div>
+  <div class="kpi"><div class="v">0</div><div class="l">F1–F9 遗留待修项</div></div>
+  <div class="kpi"><div class="v">2,187</div><div class="l">便携包文件项（两包一致）</div></div>
+</div>
+<div class="card">
+  <p><b>一句话结论：</b>在本机已安装「汪老师的个人课堂·计算机一级 MS Office 应用」的练习环境里，脚本能在不联网、不启动考试软件、不打开 Office 的条件下，自动完成操作题的<b>文件级</b>答案；配合图形界面还能按勾选的题型、按填写的目标分数控分，并在考试软件打开选择题界面时自动点选。经过三轮审查与修复，F1–F9 全部处理完毕，当前版本在真实副本实写、便携 Python、压缩包与 GitHub Release 一致性上均通过验证。</p>
+  <p><b>明确边界：</b>选择题答案不在文件里，靠 Win32 界面点选；<code>WebPage_Brows</code>（浏览网页）和 <code>SendEmail_*</code> / <code>RecepEmail_*</code>（收发邮件、通讯簿）由软件内部状态判定，纯文件脚本无法伪造，脚本会把这些项及分值列在末尾报告里。</p>
+  <p><b>安全底线：</b>涉及文件写入时执行前会全量备份考生文件夹，备份失败即中止（退出码 5）且考生目录零写入；真实考生目录 <code>G:\WEXAM\15300001</code> 全程只做 <code>--dry-run</code> 与只读检查，实写验证都在隔离副本完成，并在测试后完整还原。</p>
+</div>
+
+<h2 id="s2">二、背景与目标</h2>
+<div class="card">
+  <p>输入是一个桌面快捷方式 <code>C:\Users\Public\Desktop\汪老师的个人课堂-计算机一级MS Office应用.lnk</code>，初始需求是「写一个完成模拟考场（除了选择题外）的离线答题脚本」。核心约束：</p>
+  <ul>
+    <li>离线运行，不依赖网络、Office 组件或考试软件进程；</li>
+    <li>覆盖模拟考场全部操作题（字处理、电子表格、演示文稿、基本操作、上网、邮件）；</li>
+    <li>结果能被软件自带的评分引擎识别为「已作答」。</li>
+  </ul>
+  <p>后续需求逐步扩展：全自动双击即用 → U 盘便携、无 Python 的目标机也能用 → Windows 7 兼容 → 组合卷识别与时效门 → <code>--target-score</code> 控分 → 选择题也自动作答 → tkinter 简易界面（勾选题型 + 填目标分）→ 三轮审查与修复 → 发布 GitHub / Release。</p>
+  <p class="small">用途边界：仅用于本地练习环境下的自动化技术学习与文件操作研究，不针对正式考试；仓库不含任何题库、试卷素材或答案文件，脚本运行时才从本机软件安装目录读取。</p>
+</div>
+
+<h2 id="s3">三、系统逆向分析</h2>
+<p>COM 解析快捷方式被环境安全策略拦截，改为直接读取 <code>.lnk</code> 二进制并提取 Unicode/GBK 字符串，得到目标程序 <code>G:\计算机\MS\NCREOneProject.exe</code>。该目录下自带完整题库与判分规则：</p>
+<table>
+  <tr><th>路径</th><th>作用</th><th>规模（历史实测）</th></tr>
+  <tr><td><code>Resour\MS[W/E/P/B/I]NNNQue</code></td><td>发给考生的初始素材（W 字处理 / E 电子表格 / P 演示文稿 / B 基本操作 / I 上网题）</td><td>232 个 Que 目录</td></tr>
+  <tr><td><code>Resour\MS[W/E/P/B/I]NNNAns</code></td><td>做完后的标准答案文件树</td><td>232 个 Ans 目录</td></tr>
+  <tr><td><code>XmlScorePoint\ExamNNN\A*.xml</code></td><td>每套卷的评分点（判分指令 + 期望值 + 分值）</td><td>72 套 / 5,882 条</td></tr>
+  <tr><td><code>UserData\OperationFile\ExamN\</code></td><td>题目文字与操作解析（RTF）</td><td>—</td></tr>
+  <tr><td><code>UserData\ChooseFile</code> / <code>PracticeInfo.xml</code></td><td>选择题题库与练习状态（脚本只读前者，不读后者）</td><td>44 个 XML / 784 条答案</td></tr>
+  <tr><td><code>G:\WEXAM\15300001</code></td><td>考生答题文件夹</td><td>—</td></tr>
+  <tr><td><code>G:\WEXAM\Temp</code></td><td>软件另存的原始素材副本，用于认卷</td><td>—</td></tr>
+</table>
+<h3>两条关键结论</h3>
+<ol>
+  <li><b>卷号与题目编号一一对应</b>（早期统一套号模型）：第 N 套卷 = 第 N 道题库题，已用评分点中的 <code>strOld</code>/<code>strNew1</code> 与 Que/Ans 文档正文交叉验证。<b>后续演进</b>：实测存在跨题型组合卷，改为 <code>{MSW, MSE, MSP, MSB, MSI: 套号}</code> 按题型映射读取。</li>
+  <li><b>评分点 XML 就是「标准操作指令」</b>：每条 <code>ScorePoint</code> 带 <code>strKey</code>/<code>strPoint</code>（指令类型）、<code>strOld</code>/<code>strNow</code>/<code>strNew1..3</code>（参数与期望值）、<code>strfen</code>（分值）、<code>strDescrErr</code>（错误提示）。脚本不猜答案，直接按判分规则反推应落盘的文件状态。</li>
+</ol>
+<div class="note">早期卷号识别把 <code>Temp</code> 素材与所有 Que 目录做 MD5 比对、按题型独立投票；实测 <code>MSW048Que == MSW056Que</code>、<code>MSI003Que == MSI004Que</code>、<code>MSI006Que == MSI008Que</code> 等共享素材会造成平票，因此加入「评分明细反查消歧 + 时效门（<code>fresh_after</code>）」防止上一套卷的 <code>Temptxt</code> 明细污染。</div>
+<p class="small">历史快照补充：旧报告中的当前卷识别为第 8 套（命中 MSW008Que / MSE008Que / MSP008Que / MSB008Que），文档类评分点 5,760 条累计 4,256.95 分，全库 Que 目录哈希分组恰好 3 组共享素材。这些数字属 2026-12-21 口径，已复核属实。</p>
+
+<h2 id="s4">四、脚本设计与实现（当前版本）</h2>
+<div class="card">
+  <p>主脚本 <code>D:\work buddy\ncre_ms_answer.py</code>，<b>2678 行 / 117,000 字节</b>，sha256 <code>25cfa6ee34cd1586fc14074246ae02d00bde79ad80663cf70b402b082047d631</code>；仅用 Python 3 标准库（<code>hashlib</code>、<code>zipfile</code>、<code>xml.etree</code>、<code>ctypes</code>、<code>shutil</code>、<code>tkinter</code>、<code>argparse</code> 等），仅 Windows。核心模块：</p>
+</div>
+<table>
+  <tr><th>模块 / 函数</th><th>职责</th></tr>
+  <tr><td><code>parse_lnk_target</code> / <code>discover_root</code> / <code>discover_wexam</code> / <code>find_candidate</code></td><td>从快捷方式、默认路径或跨盘浅扫定位软件目录、WEXAM 与考生目录；排除备份目录</td></tr>
+  <tr><td><code>detect_exam</code> / <code>detect_from_errors</code> / <code>parse_exam_map</code></td><td>组合卷识别（按题型套号映射）、评分明细反查消歧、时效门；支持 <code>--exam N</code> 与 <code>--exam-map</code> 覆盖</td></tr>
+  <tr><td><code>read_score_points</code> / <code>build_score_units</code></td><td>读评分点 XML，构造可控分单元（整题型 Word/Excel/PPT、单条基本操作、单条上网题保存）</td></tr>
+  <tr><td><code>apply_doc_answers</code> / <code>apply_base</code> / <code>apply_internet</code> / <code>apply_outlook</code></td><td>四类操作题落地；基本操作 7 类指令 + 文件树对齐 + Win32 文件属性；上网题按期望字节数匹配素材图、按关键字生成文本；邮件题落地附件</td></tr>
+  <tr><td><code>make_backup</code> / <code>safe_copy</code> / <code>capture_path</code> / <code>restore_path</code> / <code>win_attr</code></td><td>唯一化全量备份、逐项容错复制、文件树捕获与还原、只读/隐藏/存档属性处理</td></tr>
+  <tr><td><code>load_choice_bank</code> / <code>_solve_choice</code> / <code>watch_choice</code></td><td>只读扫描 <code>ChooseFile\*.xml</code> 建「题干 + 四选项 → 正确字母」答案表（784 条）；Win32 枚举窗口、真实鼠标点选、结束选择题与确认框、漏点重试 3 轮</td></tr>
+  <tr><td><code>plan_score_control</code> / <code>_solve_op_units</code> / <code>log_score_plan</code></td><td>按 <code>--answer-types</code> 与 <code>--target-score</code> 做 0.1 分子集和控分，输出方案日志</td></tr>
+  <tr><td><code>report</code> / <code>run_gui</code> / <code>main</code></td><td>末尾汇总（分值口径随题型选择变化）、tkinter 图形界面、命令行编排与退出码</td></tr>
+</table>
+<h3>各题型的落地方式</h3>
+<ul>
+  <li><b>Word / Excel / PPT</b>：把对应 <code>MSW/MSE/MSP + 套号 + Ans</code> 目录里的成品文件复制到考生目录同名文件。逐条模拟 Office 操作不现实，直接落地成品是可靠路径。</li>
+  <li><b>基本操作题（10 分）</b>：按 <code>ABase*.xml</code> 的 <code>strKey</code> 执行复制、移动/改名、新建、删除、设置属性、创建快捷方式；再用 <code>MSBxxxAns</code> 对齐文件树。属性用 <code>ctypes</code> 调 Win32 API。</li>
+  <li><b>上网题（5 分）</b>：按 <code>AInternet*.xml</code>，图片类目标从 WEBSITE / <code>MSIxxxQue</code> 素材池按期望字节数精确匹配（无精确值时取最接近并告警）；txt / html / docx 目标生成含评分点期望关键字的内容，编码可选 <code>gbk</code> / <code>utf-8</code> / <code>utf-8-sig</code>。</li>
+  <li><b>邮件题（5 分）</b>：按 <code>AOutLook*.xml</code> 落地要求保存或插入的附件；需要「仿真 Outlook」状态的发送/通讯簿项如实列为未覆盖。</li>
+  <li><b>选择题（20 分）</b>：答案不在文件里，在内存（<code>PublicCls.SubAnswess</code>），故改走 GUI 点选。44 个 XML 建 784 条答案，纯题干有 35 组冲突，<b>必须带四选项匹配</b>。</li>
+</ul>
+<h3>控分机制</h3>
+<div class="note">
+  <p style="margin:4px 0"><code>--target-score S</code> 控制的是<b>所选题型内的整卷预计总分</b>（选择题 20 分 + 操作题）。算法枚举选择题作答题数 N = 0..20，对剩余目标分把所有操作题可控单元按 0.1 分做子集和，选「预计总分 ≤ 目标且最大」的方案（并列优先多答选择题）；未勾选的题型整题不做、不计入上限。</p>
+  <p style="margin:4px 0">当前卷样例：<code>60 → 19 题 + 41 分 = 60</code>；<code>73.5 → 73.1</code>；<code>80 → 79.6</code>；<code>95 → 94.1</code>（上限）；<code>choice,word,excel,ppt,internet + 60 → 59.6</code>。</p>
+</div>
+<h3>安全与容错</h3>
+<ul>
+  <li>按需全量备份：<code>make_backup</code> 用 <code>os.mkdir</code> 原子占名 + <code>_001</code> 序号避撞，失败只清理本次新建目录；只有所选题型包含写文件题型（<code>FILE_TYPES</code>）时才备份。</li>
+  <li>GUI 单实例互斥体 <code>Local\NCRE_MS_ANSWER_GUI_PANEL</code>，避免并发写同一考生目录、抢鼠标。</li>
+  <li>单项写入失败只记录不中断，结尾汇总并返回非零退出码；<code>--dry-run</code> 只打印不落盘。</li>
+  <li>备份失败返回退出码 5，考生目录零写入；仅 <code>--no-backup</code> 与 <code>--dry-run</code> 两条显式路径可绕过。</li>
+</ul>
+
+<h2 id="s5">五、使用与分发</h2>
+<h3>三个入口</h3>
+<table>
+  <tr><th>入口</th><th>行为</th></tr>
+  <tr><td><code>一键答题.bat</code></td><td>图形界面（优先 <code>pythonw</code> 无黑框）：勾选题型、填目标分、预览方案、开始答题、实时日志、停止</td></tr>
+  <tr><td><code>命令行答题.bat</code></td><td>旧版控制台全自动入口，默认全部题型、不控分</td></tr>
+  <tr><td><code>预览_不改动.bat</code></td><td><code>--dry-run</code>，不写文件也不监听选择题</td></tr>
+</table>
+<h3>环境与依赖</h3>
+<ul>
+  <li>Python 3.8（便携版 <code>_python38</code> 64 位 / <code>_python38_x86</code> 32 位，含 <code>tkinter</code>、<code>tcl/tk 8.6.9</code>、<code>_tkinter.pyd</code> 与 UCRT app-local DLL，无需另装）；bat 会回退到 <code>py -3.8</code> / PATH 中的 python / 常见安装路径，启动自检失败以退出码 6 结束。</li>
+  <li>Windows 7 需 SP1 + KB2533623（UCRT 相关）；新设备没有解压工具时用 U 盘版整体拷贝即可。</li>
+  <li>图形界面基于标准库 tkinter；Tcl/Tk 初始化失败时弹可见错误并提示改用「命令行答题.bat」。</li>
+</ul>
+<h3>主要命令行参数</h3>
+<table>
+  <tr><th>参数</th><th>说明</th></tr>
+  <tr><td><code>--dry-run</code></td><td>只预览动作，不写任何文件</td></tr>
+  <tr><td><code>--root</code> / <code>--wexam</code> / <code>--candidate</code></td><td>覆盖软件目录 / WEXAM 根目录 / 考生文件夹</td></tr>
+  <tr><td><code>--exam N</code> / <code>--exam-map</code></td><td>强制套号（1..72）/ 按题型指定套号，如 <code>W=68,E=66,P=69,B=9,N=4</code></td></tr>
+  <tr><td><code>--answer-types LIST</code>（别名 <code>--types</code>）</td><td>只作答这些题型：<code>choice,word,excel,ppt,base,internet,outlook</code>，也接受中文名或 <code>all</code>；<b>空串报错退出码 2</b></td></tr>
+  <tr><td><code>--target-score S</code></td><td>控分：目标整卷总分 0..100（未选选择题时只算操作题部分）</td></tr>
+  <tr><td><code>--no-choice</code> / <code>--choice-only</code></td><td>不点选选择题 / 只点选选择题（固定 20 题，忽略目标分与题型并提示）；<b>同时给出视为冲突，退出码 2</b></td></tr>
+  <tr><td><code>--choice-timeout SEC</code></td><td>等待选择题窗口的超时秒数（默认 0 = 一直等）</td></tr>
+  <tr><td><code>--no-backup</code> / <code>--browse</code> / <code>--txt-encoding</code></td><td>跳过备份 / 尝试访问 localhost 留浏览记录 / 上网题文本编码</td></tr>
+  <tr><td><code>--discover</code> / <code>--gui</code></td><td>只打印探测结果 / 启动图形界面</td></tr>
+</table>
+<p class="small">退出码：<code>0</code> 成功、<code>1</code> 部分动作失败、<code>2</code> 路径/参数错误、<code>3</code> 无法识别卷号、<code>4</code> 执行中断、<code>5</code> 备份失败、<code>6</code> 便携 Python 无法启动（bat 给出）、<code>130</code> 已停止/已取消。</p>
+
+<h2 id="s6">六、审查与修复全记录</h2>
+<h3>6.1 第一轮（旧版 752 行，1–8 项，已全部修复）</h3>
+<table>
+  <tr><th>#</th><th>问题</th><th>严重度</th><th>修复</th></tr>
+  <tr><td>1</td><td>卷号投票被共享素材干扰（48/56 等卷可能写错答案）</td><td>高</td><td>排除 MSI；四类各自取命中最多卷号投一票、平票弃权，输出 ⚠ 歧义警告</td></tr>
+  <tr><td>2</td><td><code>RecepEmail_InstAnnex</code> 只落地附件却算进「已覆盖」，虚报 1.5 分</td><td>高</td><td>落地附件同时计入未覆盖项，报告如实标注「附件已就位，仍需发送」</td></tr>
+  <tr><td>3</td><td>备份仅覆盖被覆盖文件，删除/移动/重命名无法回滚</td><td>中</td><td>改为执行前全量备份整个考生文件夹</td></tr>
+  <tr><td>4</td><td><code>safe_copy</code> 无异常处理，目标被占用会中途崩溃</td><td>中</td><td>逐项 try/except，结尾汇总失败项并返回退出码 1</td></tr>
+  <tr><td>5</td><td>图片目标可能被文本生成覆盖</td><td>中</td><td>图片扩展名一律走「按字节数匹配素材图」，文本生成跳过</td></tr>
+  <tr><td>6</td><td>上网题 txt/html 编码单一</td><td>中</td><td>新增 <code>--txt-encoding</code>，编码失败回退 UTF-8 BOM</td></tr>
+  <tr><td>7</td><td><code>--exam</code> 无范围校验；候选可能选中备份目录；URL 大小写敏感</td><td>中</td><td>限 1..72；排除 <code>_答案备份_*</code>；URL 正则忽略大小写</td></tr>
+  <tr><td>8</td><td>未用 import/常量/参数；近似匹配图片无提示</td><td>低</td><td>清理；无精确大小素材时打印「可能失分」警告</td></tr>
+  <tr><td>9</td><td>全量备份失败仍继续执行破坏性操作（第二轮发现）</td><td>高</td><td>失败先清理残缺目录再返回 None，main 在任何 apply_* 前中止返回 5，考生目录零写入</td></tr>
+</table>
+<h3>6.2 第二轮代码审查（2026-12-21）</h3>
+<p>用本机真实题库逐条复核脚本假设，确认总结报告核心统计数据属实（232 Que / 232 Ans、72 套 5,882 条、文档类累计 4,256.95 分、共享素材恰好 3 组、当前卷第 8 套、图片按字节数匹配可行、8 个邮件附件可定位、手写最小 OOXML docx 可用），并再发现 3 个实质缺陷：</p>
+<table>
+  <tr><th>缺陷</th><th>状态</th><th>说明</th></tr>
+  <tr><td>3.1 备份失败仍继续执行破坏性操作</td><td><span class="tag t-ok">已修复</span></td><td>即上表第 9 项，4 个场景验证通过</td></tr>
+  <tr><td>3.2 上网题图片在无字节数提示时取错图</td><td><span class="tag t-bad">仍是遗留</span></td><td>全库 5 个图片目标中仅 Exam005 的 <code>\LIBAI.jpg</code>（1.5 分）命中；正确素材为 <code>MSI005Que\WEBSITE\images\libai.jpg</code>（8,751 字节），脚本会取素材池首张</td></tr>
+  <tr><td>3.3 上网题文本只写评分点给出的 2 个关键词</td><td><span class="tag t-bad">仍是遗留</span></td><td>题目要求「所有」内容（如 Exam008 首页 7 位选手姓名），只写 2 个关键词会失分；建议改为解析 WEBSITE 真实页面</td></tr>
+</table>
+<p>同时指出总结报告 5 处失实项（第 3 条已随修复更新）：① 第 8 套实跑列举的 JIEMU.jpg / shenbao.doc / .lnk 实际属 Exam001 / Exam010；② 「每套虚报 1.5 分」实际只有 4 套含该评分点；③ 「740 行」应为 741→752 行；④ 「合计 80」只对第 8 套成立（Exam007 为 80.5）；⑤ 「10/10 零问题」验收口径偏宽。另列 5 项次要隐患（认卷不与考生目录交叉校验、属性处理不对称、绝对路径解析、0 字节占位附件、同尺寸多图依赖遍历次序）。</p>
+<div class="warn"><b>重要状态说明：</b>3.2 与 3.3 不属于 F1–F9，<b>在当前 2678 行版本中仍未修复</b>（对应 <code>apply_internet</code> 的 <code>next(iter(pool.values()))[0]</code> 分支与「只拼 <code>strNew2/strNew3</code> 关键字」逻辑）。当前组合卷未触发这两条路径，故实跑分数无差错；但换到含对应题目的卷仍可能失分，详见<a href="#s8">第八节</a>。</div>
+<h3>6.3 第三轮「界面与控分版」审查（2026-12-23）与 F1–F9</h3>
+<p>本轮为只读审查，列出 1 个 P1、4 个 P2、4 个 P3，并给出建议修复顺序 F1 → F2 → F3 → F4/F5 → F6–F9。随后按用户确认分两批全部修复：</p>
+<table>
+  <tr><th>批次</th><th>内容</th><th>提交</th></tr>
+  <tr><td>第一批 F1–F5</td><td>备份唯一化 + 单实例互斥；停止状态；Tk 初始化保护；部分作答一致性；部分作答计分实测</td><td><code>5b47b9a</code></td></tr>
+  <tr><td>第二批 F6–F9</td><td>报告口径随题型变化；参数边界明确化；按需备份；旧文档归档</td><td><code>4fdc39e</code></td></tr>
+  <tr><td>追加复查</td><td>补齐工作区顶层两份旧 HTML 的归档标注（共 6 份旧报告四处一致）</td><td>本地同步，无需提交</td></tr>
+</table>
+<p class="small">F1–F9 逐条定义、修复做法、验证方式与当前代码定位见<a href="#a1">附录 A</a>。审查报告本身保留为修复前快照，其「建议修复顺序 / 未实测」表述现已过时。</p>
+
+<h2 id="s7">七、验证与回归</h2>
+<table>
+  <tr><th>验证项</th><th>方法</th><th>结果</th></tr>
+  <tr><td>1–10 套全卷回归（历史）</td><td>构造完整考场环境实跑，按评分点校验文档哈希、图片字节数、文本关键字、附件、ABase 源/目标/只读属性</td><td>10/10 零问题（旧口径）</td></tr>
+  <tr><td>当前组合卷实跑</td><td>恢复旧备份后正式跑一遍，文件级满分 <b>73.5</b>；<code>doc 60 + base 10 + inet 5 + out 5 = 80</code>，状态项 6.5</td><td>本次分数无差错</td></tr>
+  <tr><td>组合卷识别与时效门</td><td><code>--exam-map</code> 按题型套号映射；<code>detect_from_errors</code> 用 <code>fresh_after</code> 忽略旧 <code>Temptxt</code> 明细，冲突以素材哈希为准</td><td>卷号识别稳定</td></tr>
+  <tr><td>控分算法全枚举</td><td>127 种非空题型组合 × 0..100（0.5 步长）共 25,527 个方案：预计总分 ≤ 目标或附说明；放弃单元全属已选题型；预计操作题 = 上限 − 放弃分；选择题题数 0..20 且仅在选了选择题时非零</td><td><b>0 违例</b></td></tr>
+  <tr><td>临时副本真实写入</td><td>复制 <code>G:\WEXAM</code> 到临时目录后执行 <code>--types word,ppt,base,internet --target-score 30</code>；备份生成、4 条基本操作跳过并还原、1 个上网图片跳过保存</td><td>rc=0，预计 29.6，无失败项</td></tr>
+  <tr><td>选择题端到端实测</td><td><code>--choice-only</code> 完成 20/20，交卷「本次模拟考试答题得：20分」；F5 用 <code>--answer-types choice --target-score 10</code> 只答前 10 题，交卷「答题得：10分」</td><td><b>N 题 = N 分</b>，未作答不扣分，线性计分成立</td></tr>
+  <tr><td>状态还原</td><td>F5 实测前备份 WEXAM / UserPractice / ChapterPracticeProgress 共 98 文件，实测后逐文件哈希还原；删除新增备份目录、<code>PracticeInfo.xml</code> 里本次 10 分记录、<code>Temptxt</code> 6 个新明细</td><td>0 差异；73.5 历史记录仍在</td></tr>
+  <tr><td>F1 备份与互斥体</td><td>同秒三次备份并存且内容一致；模拟 copytree 失败时旧备份不动；互斥体二次启动被拒</td><td>通过</td></tr>
+  <tr><td>F2 / F4 模拟 UI</td><td>STOP_EVENT 取消 rc=130；多答 5 / 少答 5 / 一致三例与 main mismatch rc=1</td><td>通过</td></tr>
+  <tr><td>F3 / GUI</td><td>便携 Python 下注入失效 <code>TCL_LIBRARY</code>/<code>TK_LIBRARY</code> 能被覆盖；<code>pythonw --gui</code> 窗口正常</td><td>通过</td></tr>
+  <tr><td>F6 / F7 / F8 / F9</td><td>三种口径 dry-run、五组参数边界、六组备份夹具、HTML div 平衡与归档横幅</td><td>全部通过</td></tr>
+  <tr><td>语法与兼容性</td><td><code>py_compile</code> 在系统 Python 3.13 / 便携 3.8 64 / 32 位下均通过</td><td>通过</td></tr>
+  <tr><td>包与发布一致性</td><td>两 zip 2187 项、无 pyc / 重复 / 路径穿越，与桌面逐文件 0 差异、两包字节一致；Release 服务端 digest 与本地一致</td><td>通过</td></tr>
+</table>
+<div class="ok">所有真实执行均在隔离副本完成；真实考生目录 <code>G:\WEXAM\15300001</code> 只做只读检查与 <code>--dry-run</code> 预览，未被脚本写入任何答案文件。</div>
+
+<h2 id="s8">八、分值覆盖与剩余风险</h2>
+<h3>当前卷分值口径（组合卷 MSW=55 / MSE=56 / MSP=52 / MSB=9 / MSI=5）</h3>
+<table>
+  <tr><th>类别</th><th>分值</th><th>文件级可否覆盖</th></tr>
+  <tr><td>Word / Excel / PPT</td><td>60.6</td><td>可覆盖：直接落地 Ans 成品</td></tr>
+  <tr><td>基本操作题</td><td>10</td><td>可覆盖：7 类指令 + 文件树对齐</td></tr>
+  <tr><td>上网题</td><td>5</td><td>3.5 可覆盖；<code>WebPage_Brows</code> 1.5 需软件内浏览记录</td></tr>
+  <tr><td>邮件题</td><td>5</td><td>附件可落地；5 分（收发邮件/通讯簿）需仿真 Outlook 状态</td></tr>
+  <tr><td><b>评分点合计</b></td><td><b>80.6</b></td><td>软件内状态项 6.5（邮件 5 + 浏览 1.5）</td></tr>
+  <tr><td><b>文件级可得分上限</b></td><td><b>74.1</b></td><td>整卷上限（含选择题 20）<b>94.1</b></td></tr>
+  <tr><td>选择题</td><td>20</td><td>由 GUI 点选；控分时可只答前 N 题</td></tr>
+</table>
+<h3>明确做不到</h3>
+<ul>
+  <li><code>WebPage_Brows</code>（浏览网页）与 <code>SendEmail_*</code> / <code>RecepEmail_*</code>（收发邮件、通讯簿、插入附件发送）由软件内部状态判定，纯文件脚本伪造不了；脚本会列出剩余分值和操作提示。软件开着时可加 <code>--browse</code> 尝试补浏览记录。</li>
+  <li>仅 Windows（<code>ctypes</code> 设置文件属性）；创建 <code>.lnk</code> 依赖系统 COM，若被策略拦截，该评分点需手动创建。</li>
+</ul>
+<h3>剩余风险与遗留</h3>
+<ol>
+  <li><span class="tag t-bad">遗留</span> <b>上网题图片无字节数提示时取错图</b>：评分点只有 <code>WebPage_SaveCotePic</code>/<code>WebPage_SaveContentPic</code> 且 <code>strNew2</code> 为空时，退化为取素材池首张。影响全库 5 个图片目标中的 Exam005 <code>\LIBAI.jpg</code>（1.5 分），当前实现仍在 <code>apply_internet</code> 约 1391 行。</li>
+  <li><span class="tag t-bad">遗留</span> <b>上网题文本只写评分点给出的关键字</b>：题目要求「所有」内容时（如 Exam008 首页 7 位选手姓名、Exam010 类似题）会失分，影响各约 3 分；建议改为解析 WEBSITE 下真实页面。</li>
+  <li><span class="tag t-mid">低风险</span> <b>基本操作「跳过某条后还原路径」与其它未跳过操作共享路径</b>时可能连带回退；当前卷未触发，若控分结果偏差优先排查路径重叠。</li>
+  <li><span class="tag t-mid">低风险</span> 认卷只信 <code>Temp</code>，不与考生目录交叉校验；一旦 <code>Temp</code> 残留上一套素材会整套写错答案（已有时效门与明细反查缓解）。属性处理不对称、绝对路径解析、0 字节占位附件、同尺寸多图依赖遍历次序等为旧审查列出的次要隐患。</li>
+  <li><span class="tag t-info">使用注意</span> 上网题文本编码默认 GBK，若该类失分可试 <code>--txt-encoding utf-8-sig</code>；卷号出现 ⚠ 歧义时建议用 <code>--exam N</code> / <code>--exam-map</code> 复核；备份失败（文件被占用/空间不足）时以退出码 5 中止，关闭占用程序再重跑，或显式 <code>--no-backup</code>（放弃回滚保证）。</li>
+</ol>
+
+<h2 id="s9">九、版本演进与副本一致性</h2>
+<h3>提交时间线</h3>
+<table>
+  <tr><th>提交</th><th>内容</th></tr>
+  <tr><td><code>f0413c3</code></td><td>Initial release：源码 + 文档</td></tr>
+  <tr><td><code>f148ebc</code></td><td>README 指向便携包 Release 附件</td></tr>
+  <tr><td><code>341fa7d</code></td><td><code>--target-score</code> 控分机制</td></tr>
+  <tr><td><code>2880514</code></td><td>选择题 GUI 自动作答并纳入整卷控分</td></tr>
+  <tr><td><code>b91161e</code></td><td>tkinter 图形界面（题型勾选 + 目标分），随包 tk 运行时</td></tr>
+  <tr><td><code>5b47b9a</code></td><td>F1–F5 修复并同步</td></tr>
+  <tr><td><code>4fdc39e</code></td><td>F6–F9 修复并同步（当前 main HEAD）</td></tr>
+</table>
+<h3>当前一致性状态（2026-12-23 收尾核对）</h3>
+<table>
+  <tr><th>对象</th><th>状态</th></tr>
+  <tr><td><code>ncre_ms_answer.py</code></td><td>工作区 / 仓库 / 桌面 <code>答题\</code> / 两 zip 内条目完全一致：2678 行、117,000 字节、sha256 <code>25cfa6ee…d631</code>；三种 Python 编译通过</td></tr>
+  <tr><td>两个便携包</td><td><code>一键答题_U盘版.zip</code> / <code>一键答题_完整包.zip</code> 各 23,605,089 字节，sha256 <code>b957b8e1395869ab4c03211c946bb9e60ad57170aa3e54a869a5fcd3d63ac520</code>；2187 项、无 pyc/重复/路径穿越，与桌面逐文件 0 差异，两包及工作区副本字节一致；包内不含 HTML 报告</td></tr>
+  <tr><td>Release</td><td><code>v1.0.0</code> 附件 <code>ncre-ms-answer-portable-v1.0.0.zip</code>，服务端 digest 与本地一致</td></tr>
+  <tr><td>旧报告归档</td><td>6 份旧 HTML（工作区顶层 2 + 仓库 <code>docs/</code> 2 + 桌面成品 2）全部带「历史归档报告」横幅，四处内容一致（<code>71c81e95…</code> / <code>75b5dcbd…</code>）</td></tr>
+  <tr><td>仓库</td><td><code>git status</code> clean，main = <code>4fdc39e</code></td></tr>
+</table>
+
+<h2 id="s10">十、结论与操作建议</h2>
+<div class="card">
+  <p>脚本达成了既定目标并已通过三轮审查：F1–F9 全部修完，控分在全组合枚举下 0 违例，选择题部分作答线性计分已端到端实测，真实考试状态在实测后完整还原，分发包与 Release 一致。</p>
+  <p><b>建议操作流程：</b>先跑 <code>--dry-run</code>（或点界面「预览方案（不改动）」）核对识别出的卷号、题型分值与控分方案 → 确认后「开始答题」（涉及写文件时自动全量备份）→ 若勾选了选择题，在考试软件里点「选择题 → 开始答题」，脚本自动点选 → 回到软件点交卷看总分。需要控分就填目标分；只想补做选择题用 <code>--choice-only</code>。</p>
+  <p><b>可回滚性：</b>每次正式运行都会在 <code>G:\WEXAM\_答案备份_&lt;时间戳&gt;</code> 生成唯一命名的完整副本，需要还原时把备份内容复制回 <code>15300001</code> 即可；备份失败时脚本直接中止且不写入任何文件，只有显式 <code>--no-backup</code> 才放弃该保证。</p>
+  <p><b>若后续要继续改进</b>，优先顺序建议：① 修第八节的两项上网题遗留（取图策略 + 解析 WEBSITE 真实页面）；② 补认卷与考生目录交叉校验；③ 按「图片字节数 + 页面实际内容 + 属性位」的更严口径重跑全卷回归。</p>
+</div>
+
+<h2 id="a1">附录 A：F1–F9 修复清单（全部已修）</h2>
+<table>
+  <tr><th>编号</th><th>原问题</th><th>修复做法</th><th>验证方式</th></tr>
+  <tr><td><b>F1</b> <span class="tag t-bad">P1</span></td><td>备份按秒命名，同秒重名时 <code>except</code> 删掉上一份备份；无 GUI 单实例锁</td><td><code>make_backup</code> 用 <code>os.mkdir</code> 原子占名 + <code>_001</code> 序号避撞，失败只清理本次新建目录；加命名互斥体（<code>make_backup</code> 895、<code>_gui_single_instance</code> 2312）</td><td>同秒三次备份并存；模拟 copytree 失败旧备份不动；互斥体二次拒绝</td></tr>
+  <tr><td><b>F2</b> <span class="tag t-mid">P2</span></td><td>点「停止」显示成「有项目失败」(rc=1)</td><td><code>_solve_choice</code> 两处返回补 <code>cancelled</code>/<code>reason</code>，<code>watch_choice</code> 兜底，main 取消返回 130</td><td>模拟 UI 取消 rc=130，界面显示「已停止」</td></tr>
+  <tr><td><b>F3</b> <span class="tag t-mid">P2</span></td><td>pythonw 下 Tk 初始化异常静默退出</td><td>import 与 <code>tk.Tk()</code> 包 try，<code>_gui_alert</code> 用 MessageBoxW；<code>_tk_env</code> 校验 <code>init.tcl</code>/<code>tk.tcl</code> 并覆盖失效变量（2300 / 2336 / 2349）</td><td>注入失效变量能被纠正；<code>pythonw --gui</code> 窗口正常</td></tr>
+  <tr><td><b>F4</b> <span class="tag t-mid">P2</span></td><td>只校验「未作答 ≤ 应留空」，卷面已有更多作答会超分</td><td>确认框按「实际作答 == 计划题数」判定，多答/少答生成 <code>mismatch</code> 告警并记入 FAILURES（rc=1）</td><td>模拟 UI 多答 5 / 少答 5 / 一致三例；main mismatch rc=1</td></tr>
+  <tr><td><b>F5</b> <span class="tag t-mid">P2</span></td><td>「N 题 = N 分」只实测过 20/20</td><td>备份—测试—恢复实测：目标 10 分只答前 10 题，交卷 10 分；README 与 docstring 改「已实测」</td><td>交卷「答题得：10分」；98 文件哈希还原 0 差异</td></tr>
+  <tr><td><b>F6</b> <span class="tag t-info">P3</span></td><td>报告分值恒按整卷统计（79.1 与预计 40.6 矛盾）；题型选择打印两次</td><td><code>report</code> 按 <code>plan["types"]</code> 过滤各分项与状态项，标注「（所选题型）/（整卷）」，删重复行（2014 / 723）</td><td><code>--types word,ppt</code> 末尾改为 40.6；题型选择行计数 1</td></tr>
+  <tr><td><b>F7</b> <span class="tag t-info">P3</span></td><td><code>--types ""</code> 等于全部；<code>--no-choice --choice-only</code> 后者胜出；<code>--choice-only</code> 静默忽略目标分</td><td>空串/纯分隔符 rc=2；冲突 rc=2；choice-only 忽略参数时打印提示（489 / 2082）</td><td>五组 CLI 边界 rc 正确</td></tr>
+  <tr><td><b>F8</b> <span class="tag t-info">P3</span></td><td>只勾选择题仍全量备份</td><td>新增 <code>FILE_TYPES</code>（126），仅选中写文件题型才备份，中止判断收窄；GUI 文案改「按需备份」</td><td>六组 mock 夹具（不备份 / 备份 / 失败 rc=5 / 默认全选 / --no-backup）</td></tr>
+  <tr><td><b>F9</b> <span class="tag t-info">P3</span></td><td><code>docs/</code> 两份 HTML 仍是 752 行旧版</td><td>加「历史归档报告」横幅；README 补归档说明；同步桌面成品与工作区顶层原始副本</td><td>div 平衡、横幅存在、四处哈希一致；zip 内 0 个 HTML 条目</td></tr>
+</table>
+
+<h2 id="a2">附录 B：关键命令速查</h2>
+<pre><code>:: 预览（不写文件、不监听选择题）
+python ncre_ms_answer.py --dry-run
+
+:: 指定目录 / 卷号 / 组合卷套号
+python ncre_ms_answer.py --root "G:\计算机\MS" --candidate "G:\WEXAM\15300001"
+python ncre_ms_answer.py --exam 8
+python ncre_ms_answer.py --exam-map "W=68,E=66,P=69,B=9,N=4"
+
+:: 只做指定题型 + 控分
+python ncre_ms_answer.py --answer-types "word,excel,ppt" --target-score 60
+
+:: 只补做选择题 / 不做选择题
+python ncre_ms_answer.py --choice-only
+python ncre_ms_answer.py --no-choice
+
+:: 只打印探测到的盘符、题库与考生目录
+python ncre_ms_answer.py --discover
+
+:: 启动图形界面
+python ncre_ms_answer.py --gui</code></pre>
+
+<h2 id="a3">附录 C：归档说明</h2>
+<div class="card">
+  <p>本文件整合了以下三份历史报告的全部要点，它们仍保留在磁盘上但<b>已标注为历史归档、不再随源码更新</b>：</p>
+  <ul>
+    <li><code>NCRE离线答题脚本_总结报告.html</code> —— 2026-12-21，752 行旧脚本的项目总结；</li>
+    <li><code>NCRE离线答题脚本_代码审查报告.html</code> —— 2026-12-21，第二轮代码审查；</li>
+    <li><code>NCRE离线答题脚本_审查报告_界面与控分版.html</code> —— 2026-12-23 17:41，F1–F9 只读审查快照（修复前）。</li>
+  </ul>
+  <p>其中前两份各在工作区顶层、仓库 <code>docs/</code>、桌面 <code>答题\</code> 有三处副本，共 6 份，均已加归档横幅且内容一致；第三份为工作区单份。便携包（zip / Release）按既有规则<b>不含任何 HTML 报告</b>。功能、参数与分值口径一律以本文件和仓库 <code>README.md</code> 为准。</p>
+</div>
+
+<footer>
+  NCRE 一级 MS Office 模拟考场离线答题脚本 · 完整总结报告（整合版） · 生成于 2026-12-23<br>
+  数据来源为本机题库 <code>G:\计算机\MS</code> 与考生目录 <code>G:\WEXAM</code> 的实测统计，以及 2026-12-21 至 12-23 各轮审查、修复与复验记录。<br>
+  所有真实写入验证均在隔离副本完成，真实考生目录仅做只读检查与 <code>--dry-run</code> 预览。
+</footer>
+
+</div>
+</body>
+</html>
