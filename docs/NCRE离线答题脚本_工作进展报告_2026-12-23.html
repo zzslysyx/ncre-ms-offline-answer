@@ -74,7 +74,7 @@
     <div class="stat"><b>25,527/25,527</b><span>控分方案扫描 0 违例</span></div>
     <div class="stat"><b>5+4</b><span>5 个脚本副本、4 个压缩包 100% 一致</span></div>
     <div class="stat"><b>1/1</b><span>GitHub 推送 + 远程克隆验证完成</span></div>
-    <div class="stat"><b>0/1</b><span>Release 附件更新（待授权，见待办）</span></div>
+    <div class="stat"><b>1/1</b><span>Release 附件已更新并校验 digest</span></div>
   </div>
   <table>
     <tr><th>模块</th><th>完成比例</th><th>可验证数据（出处）</th></tr>
@@ -84,7 +84,7 @@
     <tr><td>控分不变量</td><td>100%（25,527 方案）</td><td><code>tests/regression_score_sweep.py</code>：「127 组合 × 201 目标分，违例 0」</td></tr>
     <tr><td>版本同步</td><td>100%</td><td>5 处脚本 <code>d749c73b023998a4</code>；4 个 zip <code>87decd992d4e591b</code>，2187 项</td></tr>
     <tr><td>GitHub 同步</td><td>100%</td><td><code>origin/main</code> = <code>193a320e8f645709ae2fdfcf65c5f27a45e8dd2e</code></td></tr>
-    <tr><td>Release 附件</td><td>0%（1 项未做）</td><td>Release <code>v1.0.0</code> 仍为旧附件 <code>b957b8e1…</code></td></tr>
+    <tr><td>Release 附件</td><td>100%（已完成）</td><td>唯一资产 <code>ncre-ms-answer-portable-v1.0.0.zip</code>，23,608,103 B，服务端 digest <code>sha256:87decd99…8e24e4</code> 与本地一致</td></tr>
   </table>
 </section>
 
@@ -109,7 +109,7 @@
   <h2>四、待处理事项</h2>
   <table>
     <tr><th>优先级</th><th>事项</th><th>依赖条件</th><th>预计完成</th></tr>
-    <tr><td><span class="tag warn">P2</span></td><td>更新 Release <code>v1.0.0</code> 附件为新 zip（<code>87decd992d4e591b</code>，23,608,103 B）</td><td>需上传 23 MB 资产：GitHub Token 或 <code>gh</code> CLI；删除旧附件需确认</td><td>2026-12-24</td></tr>
+    <tr><td><span class="tag ok">已闭环</span></td><td>更新 Release <code>v1.0.0</code> 附件为新 zip（<code>87decd992d4e591b</code>，23,608,103 B）</td><td>已通过 <code>gh</code> CLI 上传并删除误传资产；服务端 digest 与本地一致（2026-12-23 完成）</td><td>2026-12-23</td></tr>
     <tr><td><span class="tag warn">P2</span></td><td>选择题端到端实测复验（交卷分值是否仍为 N 题 = N 分）</td><td>需图形界面、模拟考场登录、可还原的考生状态</td><td>2026-12-24</td></tr>
     <tr><td><span class="tag warn">P3</span></td><td>把本轮 N1–N8 与测试结论补进 <code>docs/</code> 完整总结报告</td><td>无（仅文档）</td><td>2026-12-24</td></tr>
     <tr><td><span class="tag warn">P3</span></td><td>换卷抽样回归（至少 3 套含上网题的卷）验证 N3/N4 泛化</td><td>需另有多套卷的考生素材</td><td>2026-12-25</td></tr>
@@ -121,7 +121,7 @@
   <table>
     <tr><th>日期</th><th>执行动作</th><th>责任人</th><th>交付物</th></tr>
     <tr><td>2026-12-23（已完成）</td><td>N1–N8 修复 → 单测/真实回归/控分扫描 → 提交 <code>193a320</code> → 推送 main → 远程对象哈希比对 → 远端克隆跑测</td><td>本人（开发与验证）</td><td>提交记录、测试脚本、本报告</td></tr>
-    <tr><td>2026-12-24</td><td>Release 附件替换与 digest 校验；<code>docs/</code> 报告补章节；选择题端到端实测（备份—实测—还原）</td><td>本人执行，用户提供上传授权与登录操作</td><td>Release 新附件、更新后的完整总结报告、实测记录</td></tr>
+    <tr><td>2026-12-24</td><td><code>docs/</code> 报告补章节；选择题端到端实测（备份—实测—还原）。Release 附件已于 12-23 完成替换并通过 digest 校验</td><td>本人执行，用户提供登录操作</td><td>更新后的完整总结报告、实测记录</td></tr>
     <tr><td>2026-12-25</td><td>换卷抽样：3 套含上网题卷跑 <code>--dry-run</code> 与临时副本实写，核对取图/正文是否正确</td><td>本人</td><td>换卷回归记录（追加进 <code>tests/</code> 说明或报告）</td></tr>
   </table>
 </section>
@@ -147,7 +147,8 @@
     <tr><td>仓库 / 分支</td><td><code>https://github.com/zzslysyx/ncre-ms-offline-answer.git</code> / <code>main</code></td></tr>
     <tr><td>本次提交</td><td>代码 <code>193a320e8f645709ae2fdfcf65c5f27a45e8dd2e</code>（父提交 <code>53ce651</code>）；文档 <code>563a3b68db29f8b3699bea61c1a538079879279a</code></td></tr>
     <tr><td>变更规模</td><td>代码提交 5 文件 <code>+864 / −60</code>；文档提交 2 文件 <code>+502</code></td></tr>
-    <tr><td>远程 main</td><td>每次推送后 <code>git ls-remote origin refs/heads/main</code> 与本地 <code>git rev-parse HEAD</code> 完全一致；本轮依次为 <code>193a320</code>（代码）→ <code>563a3b6</code>（报告）→ <code>1a230c1</code>（报告修订）</td></tr>
+    <tr><td>远程 main</td><td>每次推送后 <code>git ls-remote origin refs/heads/main</code> 与本地 <code>git rev-parse HEAD</code> 完全一致。本轮提交链：<code>193a320</code>（代码）→ <code>563a3b6</code>（报告）→ <code>1a230c1</code> → <code>2febe94</code>（报告修订）；最新 HEAD 以 <code>git log</code> 为准</td></tr>
+    <tr><td>Release 附件</td><td><code>v1.0.0</code> 唯一资产 <code>ncre-ms-answer-portable-v1.0.0.zip</code>：23,608,103 B，服务端 <code>sha256:87decd992d4e591bad2c63d8301e10be0b1a875c1864ddcfa5c472f0868e24e4</code>，与本地 zip 一致（2026-12-23 上传并复核）</td></tr>
     <tr><td>远程文件一致性</td><td><code>git hash-object</code> 与 <code>git rev-parse origin/main:&lt;file&gt;</code> 逐文件相等：脚本 <code>299f0958…</code>、README <code>215af8d2…</code>、三个测试 <code>5c5bbe9d…</code> / <code>6c99e06c…</code> / <code>e313ac02…</code></td></tr>
     <tr><td>远端克隆验证</td><td>在代码提交 <code>193a320</code> 上从远端全新克隆：<code>git log -1</code>=<code>193a320</code>；单测 30 项 <code>OK</code>；控分扫描 0 违例；<code>--dry-run</code> rc=0 且识别组合卷 <code>MSW55/MSE56/MSP52/MSB9/MSI5</code>。随后的文档提交 <code>563a3b6</code> 只新增两份 HTML，未改代码</td></tr>
   </table>
