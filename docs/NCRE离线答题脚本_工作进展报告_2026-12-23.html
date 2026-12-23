@@ -147,7 +147,7 @@
     <tr><td>仓库 / 分支</td><td><code>https://github.com/zzslysyx/ncre-ms-offline-answer.git</code> / <code>main</code></td></tr>
     <tr><td>本次提交</td><td>代码 <code>193a320e8f645709ae2fdfcf65c5f27a45e8dd2e</code>（父提交 <code>53ce651</code>）；文档 <code>563a3b68db29f8b3699bea61c1a538079879279a</code></td></tr>
     <tr><td>变更规模</td><td>代码提交 5 文件 <code>+864 / −60</code>；文档提交 2 文件 <code>+502</code></td></tr>
-    <tr><td>远程 main</td><td><code>git ls-remote origin refs/heads/main</code> = <code>563a3b68db29…</code>（与本地 <code>git rev-parse HEAD</code> 一致）</td></tr>
+    <tr><td>远程 main</td><td>每次推送后 <code>git ls-remote origin refs/heads/main</code> 与本地 <code>git rev-parse HEAD</code> 完全一致；本轮依次为 <code>193a320</code>（代码）→ <code>563a3b6</code>（报告）→ <code>1a230c1</code>（报告修订）</td></tr>
     <tr><td>远程文件一致性</td><td><code>git hash-object</code> 与 <code>git rev-parse origin/main:&lt;file&gt;</code> 逐文件相等：脚本 <code>299f0958…</code>、README <code>215af8d2…</code>、三个测试 <code>5c5bbe9d…</code> / <code>6c99e06c…</code> / <code>e313ac02…</code></td></tr>
     <tr><td>远端克隆验证</td><td>在代码提交 <code>193a320</code> 上从远端全新克隆：<code>git log -1</code>=<code>193a320</code>；单测 30 项 <code>OK</code>；控分扫描 0 违例；<code>--dry-run</code> rc=0 且识别组合卷 <code>MSW55/MSE56/MSP52/MSB9/MSI5</code>。随后的文档提交 <code>563a3b6</code> 只新增两份 HTML，未改代码</td></tr>
   </table>
