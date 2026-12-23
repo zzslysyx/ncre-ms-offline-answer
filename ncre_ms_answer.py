@@ -38,8 +38,9 @@ NCRE 一级 MS Office（汪老师的个人课堂 / NCREOneProject）模拟考场
     1) Word / Excel / PPT：复制对应 Ans 目录里的成品文件覆盖考生文件夹同名文件；
     2) 基本操作题：按 ABase*.xml 的 strKey 指令执行复制/移动/改名/删除/新建/属性/快捷方式，
        再用 Ans 目录做文件树对齐兜底；
-    3) 上网题：按 AInternet.xml 生成要求保存的图片（按期望字节数精确匹配素材图）、
-       txt / docx / html（内容为评分点给出的期望关键字）；
+    3) 上网题：按 AInternet.xml 生成要求保存的图片（优先按题目要求的文件名匹配素材图，
+       其次按期望字节数）、txt / docx / html（优先保存题目所指网页的整段正文，
+       找不到时退化为评分点给出的期望关键字）；
     4) 邮件题：按 AOutLook.xml 落地要求保存/插入的附件文件；
        收信、发信、通讯簿这类需要软件内"仿真 IE / 仿真 Outlook"状态的项目，
        脚本无法伪造，会明确列出剩余分值和操作步骤。
@@ -92,6 +93,7 @@ import argparse
 import ctypes
 import datetime
 import hashlib
+import html
 import os
 import re
 import shutil
@@ -162,28 +164,50 @@ def fail(msg):
 # 基础工具
 # --------------------------------------------------------------------------- #
 def md5(path):
+    """计算文件 MD5；读不了（被占用 / 无权限 / 已删除）时返回空串。
+
+    修复 N2：原实现没有异常保护，考生目录里只要有一个文件正被 Word/Excel 打开，
+    整个脚本就会在认卷阶段抛异常退出（连备份都还没做）。返回空串让上层跳过该文件。
+    """
     h = hashlib.md5()
-    with open(path, "rb") as f:
-        for block in iter(lambda: f.read(1 << 20), b""):
-            h.update(block)
-    return h.hexdigest()
+    try:
+        with open(path, "rb") as f:
+            for block in iter(lambda: f.read(1 << 20), b""):
+                h.update(block)
+        return h.hexdigest()
+    except (OSError, ValueError):
+        return ""
 
 
 def walk_files(base):
-    """返回 {相对路径(小写键, 原值): (绝对路径, size, md5)}"""
+    """返回 {相对路径(小写键, 原值): (相对路径, 绝对路径, size, md5)}。
+
+    修复 N2：单个文件不可读时跳过（记入日志），不影响其余文件的哈希比对，
+    避免考生目录中被打开的 Office 文档把整个认卷过程拖垮。
+    """
     out = {}
     for root, _dirs, files in os.walk(base):
         for fn in files:
             p = os.path.join(root, fn)
-            rel = os.path.relpath(p, base)
-            out[rel.lower()] = (rel, p, os.path.getsize(p), md5(p))
+            try:
+                rel = os.path.relpath(p, base)
+                size = os.path.getsize(p)
+                h = md5(p)
+            except OSError as e:
+                log("    ~ 跳过不可读文件 %s: %s" % (p, e))
+                continue
+            if not h:
+                log("    ~ 跳过不可读文件 %s（哈希读取失败）" % p)
+                continue
+            out[rel.lower()] = (rel, p, size, h)
     return out
 
 
 def parse_lnk_target(lnk):
     """从 .lnk 里粗略提取目标 exe 路径（用于自动定位安装目录）。"""
     try:
-        d = open(lnk, "rb").read()
+        with open(lnk, "rb") as f:
+            d = f.read()
         m = re.search(rb"[A-Za-z]:\\[\x20-\x7e\x80-\xff]{2,200}?\.exe", d)
         if m:
             return m.group(0).decode("gbk", "ignore")
@@ -751,12 +775,30 @@ def log_score_plan(plan):
 
 
 def rel_to_cand(raw, cand):
-    """把评分点里的 '\\XXX\\YYY' 或 '\\WEXAM\\15300001\\XXX' 转成绝对路径。"""
+    """把评分点里的 '\\XXX\\YYY' 或 '\\WEXAM\\15300001\\XXX' 转成考生目录下的绝对路径。
+
+    修复 N1：原实现不过滤 '..'，评分点 XML 里若出现 '..\\..\\Windows\\xxx'，
+    os.path.join 会拼出考生目录之外的路径，而调用方（基本操作题的复制/移动/删除、
+    上网题的保存）都是写入或删除动作，可能破坏考生目录外的文件。这里过滤掉
+    '.'/'..' 并在规范化后再校验一次是否仍在考生目录内，越界一律回落到考生目录本身。
+    """
     s = (raw or "").strip().strip('"').replace("/", "\\").lstrip("\\")
-    parts = [p for p in s.split("\\") if p]
+    parts = [p for p in s.split("\\")
+             if p and p not in (".", "..") and ":" not in p]
     if len(parts) >= 2 and parts[0].upper() == "WEXAM" and parts[1].isdigit():
         parts = parts[2:]
-    return os.path.join(cand, *parts) if parts else cand
+    out = os.path.join(cand, *parts) if parts else cand
+    base = os.path.normpath(cand)
+    norm = os.path.normpath(out)
+    try:
+        inside = os.path.normcase(norm).startswith(os.path.normcase(base) + os.sep) \
+            or os.path.normcase(norm) == os.path.normcase(base)
+    except Exception:
+        inside = False
+    if not inside:
+        log("    ! 评分点路径越出考生目录，已忽略: %s" % raw)
+        return cand
+    return out
 
 
 def win_attr(path, readonly=None, hidden=None, archive=None):
@@ -956,6 +998,7 @@ def detect_from_errors(root, fresh_after=None):
              ("APPTErr.txt", "MSP"), ("AInternetErr.txt", "MSI"),
              ("AOutLookErr.txt", "MSI")]
     out, notes = {}, []
+    desc_cache = {}     # (类别, 套号) -> 该套该类别的评分点描述集合（见 N6）
     for fn, cat in pairs:
         p = os.path.join(tmp, fn)
         if not os.path.isfile(p):
@@ -977,25 +1020,31 @@ def detect_from_errors(root, fresh_after=None):
             continue
         best_n, best_hit = None, 0
         for n in range(1, 73):
-            d = os.path.join(sp_root, "Exam%03d" % n)
-            if not os.path.isdir(d):
-                continue
-            desc = set()
-            for f in os.listdir(d):
-                if not f.lower().endswith(".xml") or not f.startswith(pref[cat]):
-                    continue
-                try:
-                    tree = ET.parse(os.path.join(d, f))
-                except Exception:
-                    continue
-                for el in tree.getroot().iter():
-                    if el.tag.split("}")[-1] != "ScorePoint":
-                        continue
-                    for c in el:
-                        if c.tag.split("}")[-1] in ("strDescrErr", "strDescr"):
-                            v = (c.text or "").strip()
-                            if v:
-                                desc.add(v)
+            # 修复 N6：每份明细都要跑 72 套卷，组合卷下同一 (套号, 类别) 会被重复解析
+            # 上千次。这里按 (类别, 套号) 缓存已解析的描述集合，只解析一次。
+            ck = (cat, n)
+            if ck in desc_cache:
+                desc = desc_cache[ck]
+            else:
+                d = os.path.join(sp_root, "Exam%03d" % n)
+                desc = set()
+                if os.path.isdir(d):
+                    for f in os.listdir(d):
+                        if not f.lower().endswith(".xml") or not f.startswith(pref[cat]):
+                            continue
+                        try:
+                            tree = ET.parse(os.path.join(d, f))
+                        except Exception:
+                            continue
+                        for el in tree.getroot().iter():
+                            if el.tag.split("}")[-1] != "ScorePoint":
+                                continue
+                            for c in el:
+                                if c.tag.split("}")[-1] in ("strDescrErr", "strDescr"):
+                                    v = (c.text or "").strip()
+                                    if v:
+                                        desc.add(v)
+                desc_cache[ck] = desc
             hit = len(errs & desc)
             if hit > best_hit:
                 best_n, best_hit = n, hit
@@ -1022,7 +1071,12 @@ def detect_exam(root, temp_dir, cand):
     per_cat = defaultdict(Counter)
     hits = defaultdict(list)
     res = os.path.join(root, "Resour")
-    for d in os.listdir(res):
+    try:
+        res_entries = os.listdir(res)
+    except OSError as e:
+        # 题库目录突然不可读（盘符掉线 / 权限变化）时给出可读的失败原因，而不是抛异常
+        return None, "无法读取题库素材目录 %s: %s" % (res, e)
+    for d in res_entries:
         m = re.fullmatch(r"(MS[WEBPI])(\d{3})Que", d, re.I)
         if not m:
             continue
@@ -1129,7 +1183,18 @@ def apply_base(root, exam, cand, sps, dry, skip_idx=None, skip_all=False):
     done = 0
     # 控分跳过的基本操作：先记录涉及路径的原状，全部对齐后还原，避免被答案树
     # 对齐（复制 Ans 文件 / 清理 Que 多余文件）把跳过的得分点又“补”回来。
+    # 修复 N8：若同一条路径也被未跳过的评分点操作过，还原会把它覆盖回去（非跳过
+    # 项反而失分）。这里先统计未跳过项涉及的全部路径，还原时跳过这些路径。
     snaps = []
+    touched = set()
+    if skip_idx:
+        for i, sp in enumerate(pts):
+            if i in skip_idx:
+                continue
+            for key in ("strOld", "strNow"):
+                raw = sp.get(key, "")
+                if raw:
+                    touched.add(os.path.normcase(rel_to_cand(raw, cand)))
     if skip_idx and not dry:
         for i, sp in enumerate(pts):
             if i not in skip_idx:
@@ -1139,6 +1204,14 @@ def apply_base(root, exam, cand, sps, dry, skip_idx=None, skip_all=False):
                 if not raw:
                     continue
                 p = rel_to_cand(raw, cand)
+                # 路径退化为考生目录本身（畸形 strOld/strNow）时绝不快照整个目录
+                if os.path.normcase(p) == os.path.normcase(cand):
+                    log("    ~ [控分] 评分点路径无效，跳过还原: %s" % raw)
+                    continue
+                if os.path.normcase(p) in touched:
+                    log("    ~ [控分] %s 同时被其它评分点使用，跳过还原以免覆盖正常作答"
+                        % os.path.relpath(p, cand))
+                    continue
                 if not any(os.path.normcase(p) == os.path.normcase(x) for x, _s in snaps):
                     snaps.append((p, capture_path(p)))
 
@@ -1265,18 +1338,25 @@ def apply_base(root, exam, cand, sps, dry, skip_idx=None, skip_all=False):
 
 
 def make_shortcut(target, lnk, dry):
-    """Base_Kuaijfs：创建 .lnk（优先用 PowerShell 的 WScript.Shell，用户终端可用）。"""
+    """Base_Kuaijfs：创建 .lnk（用 PowerShell 的 WScript.Shell，用户终端可用）。
+
+    修复 N5：原实现把路径用单引号转义后拼进命令字符串，虽对单引号本身安全，但路径
+    来自题库 XML（与 N1 同源），一旦 XML 被改动就可能注入额外 PowerShell 语句。
+    改为把三个路径放进子进程环境变量，脚本正文固定不变、只读 $env:，彻底消除拼接。
+    """
     if os.path.exists(lnk):
         return
     if dry:
         log("    + 创建快捷方式 %s -> %s" % (os.path.basename(lnk), target))
         return
-    ps = ('$s=(New-Object -ComObject WScript.Shell).CreateShortcut(\'%s\');'
-          '$s.TargetPath=\'%s\';$s.WorkingDirectory=\'%s\';$s.Save()' %
-          (lnk.replace("'", "''"), target.replace("'", "''"), os.path.dirname(target).replace("'", "''")))
+    ps = ('$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:NCRE_LNK);'
+          '$s.TargetPath=$env:NCRE_TGT;$s.WorkingDirectory=$env:NCRE_WD;$s.Save()')
+    env = dict(os.environ)
+    env.update({"NCRE_LNK": lnk, "NCRE_TGT": target,
+                "NCRE_WD": os.path.dirname(target)})
     try:
         subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
-                       check=True, capture_output=True, timeout=20)
+                       check=True, capture_output=True, timeout=20, env=env)
         log("    + 创建快捷方式 %s" % os.path.basename(lnk))
     except Exception as e:
         log("    ! 快捷方式创建失败（该评分点 2 分需手动创建）: %s" % e)
@@ -1312,23 +1392,89 @@ def make_min_docx(path, text, dry):
         z.writestr("word/document.xml", doc)
 
 
-def collect_images(root, exam, cand):
-    """收集可用作'保存网页图片'的素材图：{size: [path,...]}，并附路径列表。"""
-    pool = defaultdict(list)
+def _website_dirs(root, exam, cand):
+    """上网题素材网页可能出现的目录：考生文件夹 WEBSITE、题库 MSIxxQue 及其 WEBSITE。"""
     ni = exam_of(exam, "MSI")
-    dirs = [os.path.join(cand, "WEBSITE"),
+    return [os.path.join(cand, "WEBSITE"),
             os.path.join(root, "Resour", "MSI%03dQue" % ni, "WEBSITE"),
             os.path.join(root, "Resour", "MSI%03dQue" % ni)]
+
+
+def _extract_page_text(path):
+    """把本地 html 转成纯文本（去脚本/样式/标签、还原实体、压缩空白）。"""
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+    except OSError:
+        return ""
+    text = ""
+    for enc in ("utf-8", "gbk"):
+        try:
+            text = raw.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    if not text:
+        text = raw.decode("gbk", "replace")
+    text = re.sub(r"(?is)<(script|style|head)[^>]*>.*?</\1>", " ", text)
+    text = re.sub(r"(?is)<br\s*/?>", " ", text)
+    text = re.sub(r"(?s)<[^>]+>", " ", text)
+    text = html.unescape(text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _find_page_text(root, exam, cand, keywords):
+    """按关键字定位题目所指的网页，返回 (正文, 网页路径)。
+
+    修复 N4：评分点只给出 strNew2/strNew3 两个关键字，旧实现直接把关键字拼成文件
+    内容，若判分比对的是整段正文就会失分。这里在素材网页里找同时包含最多关键字的
+    那一页，取它的纯文本作为保存内容；找不到时由调用方回退为拼关键字。
+    """
+    keys = [k for k in keywords if k]
+    if not keys:
+        return None, None
+    best = None
     seen = set()
-    for d in dirs:
+    for d in _website_dirs(root, exam, cand):
+        if not os.path.isdir(d):
+            continue
+        for _rel, p, _sz, _h in walk_files(d).values():
+            if not p.lower().endswith((".html", ".htm")):
+                continue
+            key = os.path.normcase(os.path.abspath(p))
+            if key in seen:
+                continue
+            seen.add(key)
+            t = _extract_page_text(p)
+            if not t:
+                continue
+            hits = sum(1 for k in keys if k in t)
+            if hits and (best is None or hits > best[0]):
+                best = (hits, t, p)
+    if not best:
+        return None, None
+    return best[1], best[2]
+
+
+def collect_images(root, exam, cand):
+    """收集可用作'保存网页图片'的素材图，返回 (按字节数索引, 按文件名索引)。
+
+    修复 N3：原实现只按字节数索引，评分点没给期望字节数时只能瞎取池中第一张。
+    增加文件名索引后，可以按题目要求的文件名（如 LIBAI.jpg）精确取图。
+    """
+    by_size = defaultdict(list)
+    by_name = defaultdict(list)
+    seen = set()
+    for d in _website_dirs(root, exam, cand):
         if not os.path.isdir(d):
             continue
         for _rel, p, sz, _h in walk_files(d).values():
             key = os.path.normcase(os.path.abspath(p))
             if key not in seen and p.lower().endswith(IMAGE_EXT):
                 seen.add(key)
-                pool[sz].append(p)
-    return pool
+                by_size[sz].append(p)
+                by_name[os.path.basename(p).lower()].append(p)
+    return by_size, by_name
 
 
 def apply_internet(root, exam, cand, sps, dry, browse, txt_encoding, skip_keys=None, skip_all=False):
@@ -1350,7 +1496,7 @@ def apply_internet(root, exam, cand, sps, dry, browse, txt_encoding, skip_keys=N
                 continue
             kept.append(sp)
         pts = kept
-    pool = collect_images(root, exam, cand)
+    by_size, by_name = collect_images(root, exam, cand)
     # 目标名 -> 期望大小
     pics = defaultdict(lambda: {"size": None, "keys": []})
     texts = defaultdict(list)
@@ -1359,10 +1505,11 @@ def apply_internet(root, exam, cand, sps, dry, browse, txt_encoding, skip_keys=N
         n1, n2, n3 = field(sp, "strNew1"), field(sp, "strNew2"), field(sp, "strNew3")
         if p in ("WebPage_SaveCotePic", "WebPage_SaveContentPic", "WebPage_SaveFileSize") or (
                 p == "WebPage_SaveContent" and n1.lower().endswith(IMAGE_EXT)):
-            # 目标是图片的一律走"按大小匹配素材图"，绝不生成文本覆盖图片
+            # 目标是图片的一律走"按文件名/大小匹配素材图"，绝不生成文本覆盖图片
             if n1.startswith("\\"):
                 pics[n1]["keys"].append(p)
-                if n2.isdigit():
+                # 同一目标文件有多个评分点时以第一个非空期望字节数为准，避免反复覆盖
+                if n2.isdigit() and pics[n1]["size"] is None:
                     pics[n1]["size"] = int(n2)
         elif p == "WebPage_SaveContent":
             for v in (n2, n3):
@@ -1380,25 +1527,53 @@ def apply_internet(root, exam, cand, sps, dry, browse, txt_encoding, skip_keys=N
     for name, info in pics.items():
         dst = rel_to_cand(name, cand)
         size, src = info["size"], None
-        if size and size in pool:
-            src = pool[size][0]
-        elif size and pool:
-            nearest = min(pool, key=lambda s: abs(s - size))
-            src = pool[nearest][0]
+
+        def _sz(p):
+            try:
+                return os.path.getsize(p)
+            except OSError:
+                return -1
+
+        # 修复 N3：优先按题目要求的文件名取图（如 \LIBAI.jpg -> images\libai.jpg），
+        # 不再在没有字节数提示时盲取素材池第一张。文件名一致时若字节数不同，
+        # 内容仍是对的，只提示大小类评分点可能失分。
+        same_name = by_name.get(os.path.basename(name.replace("/", "\\")).lower()) or []
+        if same_name:
+            exact = [p for p in same_name if size and _sz(p) == size]
+            src = exact[0] if exact else same_name[0]
+            if size and _sz(src) != size:
+                log("    ~ 同名素材 %s 为 %d 字节，与期望 %d 字节不符（内容正确，大小类评分点可能失分）"
+                    % (os.path.basename(src), _sz(src), size))
+        elif size and size in by_size:
+            src = by_size[size][0]
+        elif size and by_size:
+            nearest = min(by_size, key=lambda s: abs(s - size))
+            src = by_size[nearest][0]
             log("    ~ 无 %d 字节的精确素材，改用最接近的 %d 字节（该文件大小类评分点可能失分）"
                 % (size, nearest))
-        elif pool:
-            src = next(iter(pool.values()))[0]
+        elif by_size:
+            src = next(iter(by_size.values()))[0]
+            log("    ! 既无同名素材也无期望字节数，暂取素材池中一张 %s（可能不是题目要求的图片）"
+                % os.path.basename(src))
         if src:
             if not dry and os.path.exists(dst):
                 win_attr(dst, readonly=False, hidden=False)
-            safe_copy(src, dst, dry, "(期望 %s 字节, 实取 %d)" % (size or "?", os.path.getsize(src)))
+            safe_copy(src, dst, dry, "(期望 %s 字节, 实取 %d)" % (size or "?", _sz(src)))
         else:
             log("    ! 找不到可用图片素材: %s" % name)
         done += 1
     for name, keys in texts.items():
         dst = rel_to_cand(name, cand)
-        text = "，".join(dict.fromkeys(keys))
+        uniq = list(dict.fromkeys(keys))
+        text = "，".join(uniq)
+        # 修复 N4：优先保存题目所指网页的正文（含全部关键字），而不是只拼关键字。
+        page_text, page_path = _find_page_text(root, exam, cand, uniq)
+        if page_text:
+            text = page_text
+            log("    * 正文取自网页 %s（包含全部 %d 个关键字）"
+                % (os.path.basename(page_path), len(uniq)))
+        elif uniq:
+            log("    ~ 未找到含关键字的素材网页，退化为仅写关键字（换卷时可能失分）")
         ext = os.path.splitext(dst)[1].lower()
         if dry:
             log("    [预览] 生成 %s，内容: %s" % (os.path.basename(dst), text[:100]))
@@ -1697,7 +1872,9 @@ def _click_hwnd(h):
 
 def _force_front(h):
     try:
-        top = ctypes.c_void_p(-1 & ((1 << (8 * ctypes.sizeof(ctypes.c_void_p))) - 1))
+        # HWND_TOPMOST 就是 (HWND)-1；ctypes 会把 -1 转成对应位宽的无符号值（修复 N7：
+        # 原来用位运算手算，正确但难读）
+        top = ctypes.c_void_p(-1)
         _U.SetWindowPos(h, top, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)
     except Exception:
         pass
