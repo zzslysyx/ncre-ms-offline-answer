@@ -114,6 +114,8 @@ python ncre_ms_answer.py --exam-map "W=68,E=66,P=69,B=9,N=4"
 - 控分扫描：`python tests/regression_score_sweep.py`（127 种题型组合 × 0..100 每 0.5 分 = 25,527 套方案，断言 0 ≤ 预计总分 ≤ 目标且选择题数在 0..20）。
 - 换卷回归：`python tests/regression_multi_exam.py 1 2 3 4 5 6 7 8 9 10`（按 Que 初始化临时考生卷，逐套校验文档成品、上网图片与同名素材同字节、文本/docx 含全部关键字；因部分套号 MSI 素材相同，脚本内用 `--exam` 锁定套号）。
 
+路径可移植：两个真实数据回归脚本默认 `G:\计算机\MS` / `G:\WEXAM`，可用环境变量 `NCRE_MS_ROOT`（题库根目录）与 `NCRE_WEXAM`（考生根目录，仅 realdata）覆盖；目录不存在时打印 `SKIP` 并以 0 退出，CI/其它机器上不会误报失败。
+
 ## 目录结构
 
 ```

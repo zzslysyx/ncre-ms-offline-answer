@@ -7,6 +7,8 @@
 全程不写真实 G:\\WEXAM，只读题库。
 
 运行： python tests/regression_realdata.py
+题库与考生目录默认 G:\\计算机\\MS、G:\\WEXAM，可分别用环境变量 NCRE_MS_ROOT、
+NCRE_WEXAM 覆盖；任一不存在时打印 SKIP 并退出 0。
 """
 
 import os
@@ -18,8 +20,10 @@ import tempfile
 
 PY = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                   "ncre_ms_answer.py")
-ROOT = r"G:\计算机\MS"
-WEXAM = r"G:\WEXAM"
+# 题库根目录 / 考生根目录可用环境变量覆盖，默认本机路径；
+# 其它机器上设 NCRE_MS_ROOT、NCRE_WEXAM 即可运行
+ROOT = os.environ.get("NCRE_MS_ROOT", r"G:\计算机\MS")
+WEXAM = os.environ.get("NCRE_WEXAM", r"G:\WEXAM")
 CAND_NAME = "15300001"
 
 
