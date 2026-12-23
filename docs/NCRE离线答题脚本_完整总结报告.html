@@ -233,7 +233,7 @@
   <tr><td>3.3 上网题文本只写评分点给出的 2 个关键词</td><td><span class="tag t-bad">仍是遗留</span></td><td>题目要求「所有」内容（如 Exam008 首页 7 位选手姓名），只写 2 个关键词会失分；建议改为解析 WEBSITE 真实页面</td></tr>
 </table>
 <p>同时指出总结报告 5 处失实项（第 3 条已随修复更新）：① 第 8 套实跑列举的 JIEMU.jpg / shenbao.doc / .lnk 实际属 Exam001 / Exam010；② 「每套虚报 1.5 分」实际只有 4 套含该评分点；③ 「740 行」应为 741→752 行；④ 「合计 80」只对第 8 套成立（Exam007 为 80.5）；⑤ 「10/10 零问题」验收口径偏宽。另列 5 项次要隐患（认卷不与考生目录交叉校验、属性处理不对称、绝对路径解析、0 字节占位附件、同尺寸多图依赖遍历次序）。</p>
-<div class="warn"><b>重要状态说明：</b>3.2 与 3.3 不属于 F1–F9，<b>在当前 2678 行版本中仍未修复</b>（对应 <code>apply_internet</code> 的 <code>next(iter(pool.values()))[0]</code> 分支与「只拼 <code>strNew2/strNew3</code> 关键字」逻辑）。当前组合卷未触发这两条路径，故实跑分数无差错；但换到含对应题目的卷仍可能失分，详见<a href="#s8">第八节</a>。</div>
+<div class="note"><b>状态更新（2026-12-23 第二轮）：</b>3.2 与 3.3 已由 N3 / N4 修复并闭环（取图改为「同名 → 期望字节数 → 最接近 → 首张（告警）」，文本改为保存题目所指网页的整段正文），第 1–10 套换卷回归全部通过，详见<a href="#s11">第十一节</a>。本条及以下涉及 3.2/3.3 的描述为 <code>25cfa6ee…</code>（2678 行）版本的历史口径。</div>
 <h3>6.3 第三轮「界面与控分版」审查（2026-12-23）与 F1–F9</h3>
 <p>本轮为只读审查，列出 1 个 P1、4 个 P2、4 个 P3，并给出建议修复顺序 F1 → F2 → F3 → F4/F5 → F6–F9。随后按用户确认分两批全部修复：</p>
 <table>
@@ -317,6 +317,34 @@
   <p><b>建议操作流程：</b>先跑 <code>--dry-run</code>（或点界面「预览方案（不改动）」）核对识别出的卷号、题型分值与控分方案 → 确认后「开始答题」（涉及写文件时自动全量备份）→ 若勾选了选择题，在考试软件里点「选择题 → 开始答题」，脚本自动点选 → 回到软件点交卷看总分。需要控分就填目标分；只想补做选择题用 <code>--choice-only</code>。</p>
   <p><b>可回滚性：</b>每次正式运行都会在 <code>G:\WEXAM\_答案备份_&lt;时间戳&gt;</code> 生成唯一命名的完整副本，需要还原时把备份内容复制回 <code>15300001</code> 即可；备份失败时脚本直接中止且不写入任何文件，只有显式 <code>--no-backup</code> 才放弃该保证。</p>
   <p><b>若后续要继续改进</b>，优先顺序建议：① 修第八节的两项上网题遗留（取图策略 + 解析 WEBSITE 真实页面）；② 补认卷与考生目录交叉校验；③ 按「图片字节数 + 页面实际内容 + 属性位」的更严口径重跑全卷回归。</p>
+</div>
+
+<h2 id="s11">十一、N1–N8 修复、自动化测试与换卷回归（2026-12-23 第二轮）</h2>
+<div class="card">
+  <p><b>版本口径：</b>本节对应修复后版本 <b>2859 行 / 125,711 字节 / sha256 <code>d749c73b023998a4…</code></b>；前文各节（含行号、3.2/3.3 遗留）均为 <code>25cfa6ee…</code>（2678 行）及更早版本的历史口径。代码提交 <code>193a320</code>，报告与 Release 状态提交至 <code>79d54fa</code>。</p>
+  <table>
+    <tr><th>编号</th><th>问题</th><th>修复</th><th>验证</th></tr>
+    <tr><td>N1</td><td>评分点路径 <code>..</code> 可越出考生目录</td><td>过滤 <code>.</code>/<code>..</code>/盘符 + 规范化包含校验</td><td>单测 3 组越界路径不逃逸</td></tr>
+    <tr><td>N2</td><td>单个被占用文件使整脚本崩溃</td><td><code>md5</code> 容错、<code>walk_files</code> 跳过不可读文件</td><td>单测 + 真实回归 rc=0</td></tr>
+    <tr><td>N3</td><td>无字节数提示时取素材池首张图（旧 3.2）</td><td>取图顺序：同名 → 期望字节数 → 最接近 → 首张（告警）</td><td>换卷回归逐套校验图片与同名素材同字节</td></tr>
+    <tr><td>N4</td><td>文本只拼关键字（旧 3.3）</td><td>按关键字定位素材网页并保存整段正文</td><td>换卷回归逐套校验文本/docx 含全部关键字</td></tr>
+    <tr><td>N5</td><td>快捷方式路径拼接进 PowerShell</td><td>改环境变量 <code>NCRE_LNK/NCRE_TGT/NCRE_WD</code></td><td>单测命令串无路径</td></tr>
+    <tr><td>N6</td><td>评分明细反查重复解析 XML</td><td>按 (类别, 套号) 缓存</td><td>单测识别结果不变</td></tr>
+    <tr><td>N7</td><td><code>HWND_TOPMOST</code> 位运算晦涩</td><td><code>ctypes.c_void_p(-1)</code></td><td>单测取值校验</td></tr>
+    <tr><td>N8</td><td>控分还原覆盖未跳过项</td><td>重叠路径不还原；退化路径不快照</td><td>单测只读属性不被还原</td></tr>
+  </table>
+</div>
+<div class="card">
+  <p><b>自动化测试（仓库 <code>tests/</code>）：</b></p>
+  <table>
+    <tr><th>脚本</th><th>覆盖</th><th>结果</th></tr>
+    <tr><td><code>test_ncre_ms_answer.py</code></td><td>30 个单元用例</td><td>30/30 通过（3.12 与便携 3.8 x64）</td></tr>
+    <tr><td><code>regression_realdata.py</code></td><td>当前组合卷临时副本实写，11 项产物断言</td><td>11/11 通过，控分 49.6 ≤ 50</td></tr>
+    <tr><td><code>regression_score_sweep.py</code></td><td>127 题型组合 × 201 目标分</td><td>25,527 方案 0 违例</td></tr>
+    <tr><td><code>regression_multi_exam.py</code></td><td>第 1–10 套含上网题卷：Que 初始化 → 实写 → 按评分点断言</td><td>10/10 通过</td></tr>
+  </table>
+  <p><b>换卷结论：</b>N3/N4 在 10 套含上网题的卷上全部成立（含 <code>baoming.docx</code>、<code>Allnames.docx</code> 等 docx 目标与多关键字页面）。抽样回归用 <code>--exam</code> 锁定套号，因为 <code>MSI003Que==MSI004Que</code>、<code>MSI006Que==MSI008Que</code> 素材完全相同时自动认卷会平票——真实考场由 <code>Temp\Temptxt\AInternetErr*.txt</code> 明细消歧（见第七节），离线抽样无此明细，须显式指定套号。</p>
+  <p><b>发布：</b>Release <code>v1.0.0</code> 附件已替换为 <code>ncre-ms-answer-portable-v1.0.0.zip</code>（23,608,103 B，服务端 <code>sha256:87decd992d4e591b…8e24e4</code>，与本地一致）。仍未闭环：选择题端到端实测（需 GUI 与登录）。</p>
 </div>
 
 <h2 id="a1">附录 A：F1–F9 修复清单（全部已修）</h2>

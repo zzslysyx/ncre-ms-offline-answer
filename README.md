@@ -112,6 +112,7 @@ python ncre_ms_answer.py --exam-map "W=68,E=66,P=69,B=9,N=4"
 - 单元测试：`python -m unittest discover -s tests -v`（30 项，覆盖路径净化、读取容错、上网题取图/正文、控分不变量、参数边界、快捷方式注入面等）。
 - 真实回归：`python tests/regression_realdata.py`（需本机装有题库与考生目录；把考生目录和 `Temp` 复制到系统临时目录实跑，校验 docx/xlsx/pptx、基本操作产物、`LIBAI.jpg` 与 `LBDBZ.txt` 内容、控分不超目标，全程不写 `G:\WEXAM`）。
 - 控分扫描：`python tests/regression_score_sweep.py`（127 种题型组合 × 0..100 每 0.5 分 = 25,527 套方案，断言 0 ≤ 预计总分 ≤ 目标且选择题数在 0..20）。
+- 换卷回归：`python tests/regression_multi_exam.py 1 2 3 4 5 6 7 8 9 10`（按 Que 初始化临时考生卷，逐套校验文档成品、上网图片与同名素材同字节、文本/docx 含全部关键字；因部分套号 MSI 素材相同，脚本内用 `--exam` 锁定套号）。
 
 ## 目录结构
 
@@ -127,7 +128,8 @@ ncre-ms-offline-answer/
 ├─ tests/
 │  ├─ test_ncre_ms_answer.py        单元测试（路径净化、读取容错、取图/正文、控分、参数）
 │  ├─ regression_realdata.py        真实题库回归（临时副本实写，不碰 G:\WEXAM 原目录）
-│  └─ regression_score_sweep.py     控分全组合扫描（127 组合 × 201 目标分）
+│  ├─ regression_score_sweep.py     控分全组合扫描（127 组合 × 201 目标分）
+│  └─ regression_multi_exam.py      换卷抽样回归（第 1–10 套含上网题卷）
 └─ docs/
    ├─ NCRE离线答题脚本_完整总结报告.html    完整整合版（唯一权威汇总）
    ├─ NCRE离线答题脚本_总结报告.html        历史归档
