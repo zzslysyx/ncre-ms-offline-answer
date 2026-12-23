@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NCRE 离线答题脚本 · 工作进展报告（2026-12-23）</title>
+<style>
+  :root{--bg:#f5f6f8;--card:#fff;--ink:#1c2430;--muted:#5b6675;--line:#e2e6ec;--ok:#067647;--okbg:#ecfdf3;--warn:#b54708;--warnbg:#fff5e8;--bad:#b42318;--badbg:#fef0ee;--code:#f0f2f5}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.7 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+  .wrap{max-width:1000px;margin:0 auto;padding:28px 20px 60px}
+  header{background:#101828;color:#fff;border-radius:14px;padding:26px 28px;margin-bottom:18px}
+  header h1{margin:0 0 6px;font-size:22px}
+  header .sub{color:#c7d0dd;font-size:13px}
+  header .meta{margin-top:14px;display:flex;flex-wrap:wrap;gap:8px}
+  .chip{background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.16);border-radius:999px;padding:3px 10px;font-size:12px;color:#e6ebf2}
+  section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px 24px;margin:14px 0}
+  h2{font-size:17px;margin:0 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+  h3{font-size:15px;margin:18px 0 6px}
+  p{margin:8px 0}
+  ul,ol{margin:8px 0 8px 22px;padding:0}
+  li{margin:4px 0}
+  code{background:var(--code);border-radius:4px;padding:1px 5px;font:12.5px/1.5 Consolas,Menlo,monospace;word-break:break-all}
+  table{width:100%;border-collapse:collapse;margin:10px 0;font-size:13px}
+  th,td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
+  th{background:#f8fafc;font-weight:600}
+  .tag{display:inline-block;border-radius:6px;padding:1px 7px;font-size:12px;font-weight:600;white-space:nowrap}
+  .ok{color:var(--ok);background:var(--okbg);border:1px solid #b5e4c8}
+  .warn{color:var(--warn);background:var(--warnbg);border:1px solid #f3d3a8}
+  .bad{color:var(--bad);background:var(--badbg);border:1px solid #f6c9c4}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin:10px 0}
+  .stat{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:#fafbfc}
+  .stat b{display:block;font-size:19px;color:#101828}
+  .stat span{color:var(--muted);font-size:12px}
+  .small{font-size:12.5px;color:var(--muted)}
+  footer{color:var(--muted);font-size:12px;text-align:center;margin-top:24px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>NCRE 一级 MS Office 离线答题脚本 · 工作进展报告</h1>
+  <div class="sub">第二轮缺陷修复（N1–N8）、自动化测试补齐、GitHub 仓库同步与远程验证</div>
+  <div class="meta">
+    <span class="chip">报告日期：2026-12-23</span>
+    <span class="chip">分支：main</span>
+    <span class="chip">提交：193a320</span>
+    <span class="chip">脚本 sha256：d749c73b023998a4…</span>
+    <span class="chip">远程校验：已通过</span>
+  </div>
+</header>
+
+<section>
+  <h2>一、任务背景</h2>
+  <p><b>业务动因。</b>本项目是「汪老师的个人课堂（NCREOneProject）」模拟考场的离线答题辅助脚本，用于在不启动 Office、不联网的前提下完成文件级操作题，并在选择题界面自动点选。此前已完成三轮审查与 F1–F9 修复，但第四轮审查（2026-12-23）新发现 8 个问题，其中 2 个 P1 涉及数据安全与稳定性；同时仓库缺少自动化测试，回归只能靠人工。</p>
+  <p><b>目标范围。</b></p>
+  <ul>
+    <li>修复第四轮审查确认的 N1–N8（路径穿越、读取容错、上网题取图/正文、快捷方式注入面、评分明细缓存、Window 常量、控分还原重叠）。</li>
+    <li>补齐单元测试、真实数据回归、控分全组合扫描三类自动化验证。</li>
+    <li>把改动提交并推送到 GitHub <code>zzslysyx/ncre-ms-offline-answer</code> 的 <code>main</code>，推送后校验远程内容。</li>
+  </ul>
+  <p><b>关键时间节点。</b>2026-12-23：完成修复、测试与推送（已完成）；2026-12-24：Release 附件与文档同步；2026-12-25：换卷抽样回归。</p>
+  <p class="small">不在本次范围：选择题的端到端人工实测（需图形界面与登录）、题库内容本身的正确性。</p>
+</section>
+
+<section>
+  <h2>二、当前完成进度（量化）</h2>
+  <div class="grid">
+    <div class="stat"><b>17/17</b><span>已知问题闭环（F1–F9 九项 + N1–N8 八项）= 100%</span></div>
+    <div class="stat"><b>8/8</b><span>本轮代码修复完成率 = 100%</span></div>
+    <div class="stat"><b>30/30</b><span>单元测试通过（3 个测试文件）</span></div>
+    <div class="stat"><b>11/11</b><span>真实数据回归检查项通过</span></div>
+    <div class="stat"><b>25,527/25,527</b><span>控分方案扫描 0 违例</span></div>
+    <div class="stat"><b>5+4</b><span>5 个脚本副本、4 个压缩包 100% 一致</span></div>
+    <div class="stat"><b>1/1</b><span>GitHub 推送 + 远程克隆验证完成</span></div>
+    <div class="stat"><b>0/1</b><span>Release 附件更新（待授权，见待办）</span></div>
+  </div>
+  <table>
+    <tr><th>模块</th><th>完成比例</th><th>可验证数据（出处）</th></tr>
+    <tr><td>脚本缺陷修复</td><td>100%（8/8）</td><td>提交 <code>193a320</code>：<code>ncre_ms_answer.py</code> 2678 → 2859 行，<code>+864/−60</code></td></tr>
+    <tr><td>单元测试</td><td>100%（30 用例）</td><td><code>tests/test_ncre_ms_answer.py</code>，Python 3.12 与便携 3.8 x64 均 <code>OK</code></td></tr>
+    <tr><td>真实数据回归</td><td>100%（11 项）</td><td><code>tests/regression_realdata.py</code> 输出「真实回归通过」</td></tr>
+    <tr><td>控分不变量</td><td>100%（25,527 方案）</td><td><code>tests/regression_score_sweep.py</code>：「127 组合 × 201 目标分，违例 0」</td></tr>
+    <tr><td>版本同步</td><td>100%</td><td>5 处脚本 <code>d749c73b023998a4</code>；4 个 zip <code>87decd992d4e591b</code>，2187 项</td></tr>
+    <tr><td>GitHub 同步</td><td>100%</td><td><code>origin/main</code> = <code>193a320e8f645709ae2fdfcf65c5f27a45e8dd2e</code></td></tr>
+    <tr><td>Release 附件</td><td>0%（1 项未做）</td><td>Release <code>v1.0.0</code> 仍为旧附件 <code>b957b8e1…</code></td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>三、已解决的问题（闭环清单）</h2>
+  <p>下表逐条给出问题、解决方案与验证证据；F 系列为前几轮已闭环项，本轮复核未被破坏。</p>
+  <table>
+    <tr><th>编号</th><th>问题</th><th>解决方案</th><th>验证结果</th></tr>
+    <tr><td>N1</td><td>评分点路径含 <code>..</code> 可越出考生目录，用于复制/删除</td><td><code>rel_to_cand</code> 过滤 <code>.</code>/<code>..</code>/盘符，规范化后校验必须仍在考生目录内，越界回落并告警</td><td>单测 3 组越界路径（<code>..\..\</code>、盘符、<code>WEXAM\..\..</code>）均不逃逸</td></tr>
+    <tr><td>N2</td><td>任一被 Office 占用的文件即让认卷整体崩溃</td><td><code>md5</code> 读失败返回空串；<code>walk_files</code> 跳过不可读文件并记日志；<code>parse_lnk_target</code> 改用 <code>with</code></td><td>单测：被占用文件被跳过、空哈希不写入索引；真实卷 dry-run 与全量写入均 rc=0</td></tr>
+    <tr><td>N3</td><td>无字节数提示时盲取素材池第一张图</td><td><code>collect_images</code> 增加文件名索引；取图顺序改为「同名 → 期望字节数 → 最接近 → 首张（显式告警）」</td><td>真实卷：<code>LIBAI.jpg</code> 与 <code>MSI005Que\WEBSITE\images\libai.jpg</code> 同字节（8,751 B）</td></tr>
+    <tr><td>N4</td><td>上网题文本只拼关键字，不是网页正文</td><td>新增 <code>_extract_page_text</code> / <code>_find_page_text</code>：按关键字定位素材网页，去标签取正文；找不到才退化为关键字</td><td>真实卷：<code>LBDBZ.txt</code> 含「蜀道难」「黄河之水天上来」「奔流到海不复回」，无 HTML 标签</td></tr>
+    <tr><td>N5</td><td>快捷方式路径拼进 PowerShell 命令</td><td>三个路径改用环境变量 <code>NCRE_LNK/NCRE_TGT/NCRE_WD</code>，命令正文固定</td><td>单测：命令串不含任何路径，env 携带三值；dry-run 不调用 PowerShell</td></tr>
+    <tr><td>N6</td><td>评分明细反查重复解析 72 套卷 XML</td><td>按 (类别, 套号) 缓存描述集合</td><td>单测：仍正确识别第 7 套；组合卷 dry-run 耗时正常</td></tr>
+    <tr><td>N7</td><td><code>HWND_TOPMOST</code> 位运算晦涩</td><td>改用 <code>ctypes.c_void_p(-1)</code></td><td>单测：取值等于 <code>2^64-1</code></td></tr>
+    <tr><td>N8</td><td>控分还原会覆盖未跳过项写好的结果</td><td>还原前统计未跳过项涉及路径，重叠路径不还原并告警；路径退化为考生目录本身时拒绝快照</td><td>单测：只读属性不被还原覆盖，文件未被误删</td></tr>
+    <tr><td>F1–F9</td><td>备份重名误删、停止状态误判、GUI 静默失败、多答少答、报告口径、参数边界、多余备份、旧文档</td><td>此前已修复（提交 <code>5b47b9a</code> / <code>4fdc39e</code>）</td><td>本轮回归通过：30 项单测 + 真实回归 + 参数边界 rc=2 均正常</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>四、待处理事项</h2>
+  <table>
+    <tr><th>优先级</th><th>事项</th><th>依赖条件</th><th>预计完成</th></tr>
+    <tr><td><span class="tag warn">P2</span></td><td>更新 Release <code>v1.0.0</code> 附件为新 zip（<code>87decd992d4e591b</code>，23,608,103 B）</td><td>需上传 23 MB 资产：GitHub Token 或 <code>gh</code> CLI；删除旧附件需确认</td><td>2026-12-24</td></tr>
+    <tr><td><span class="tag warn">P2</span></td><td>选择题端到端实测复验（交卷分值是否仍为 N 题 = N 分）</td><td>需图形界面、模拟考场登录、可还原的考生状态</td><td>2026-12-24</td></tr>
+    <tr><td><span class="tag warn">P3</span></td><td>把本轮 N1–N8 与测试结论补进 <code>docs/</code> 完整总结报告</td><td>无（仅文档）</td><td>2026-12-24</td></tr>
+    <tr><td><span class="tag warn">P3</span></td><td>换卷抽样回归（至少 3 套含上网题的卷）验证 N3/N4 泛化</td><td>需另有多套卷的考生素材</td><td>2026-12-25</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>五、下一步计划</h2>
+  <table>
+    <tr><th>日期</th><th>执行动作</th><th>责任人</th><th>交付物</th></tr>
+    <tr><td>2026-12-23（已完成）</td><td>N1–N8 修复 → 单测/真实回归/控分扫描 → 提交 <code>193a320</code> → 推送 main → 远程对象哈希比对 → 远端克隆跑测</td><td>本人（开发与验证）</td><td>提交记录、测试脚本、本报告</td></tr>
+    <tr><td>2026-12-24</td><td>Release 附件替换与 digest 校验；<code>docs/</code> 报告补章节；选择题端到端实测（备份—实测—还原）</td><td>本人执行，用户提供上传授权与登录操作</td><td>Release 新附件、更新后的完整总结报告、实测记录</td></tr>
+    <tr><td>2026-12-25</td><td>换卷抽样：3 套含上网题卷跑 <code>--dry-run</code> 与临时副本实写，核对取图/正文是否正确</td><td>本人</td><td>换卷回归记录（追加进 <code>tests/</code> 说明或报告）</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>六、风险说明与预案</h2>
+  <table>
+    <tr><th>风险</th><th>级别</th><th>影响</th><th>预案</th></tr>
+    <tr><td>本机 TLS 吊销检查失败（<code>CRYPT_E_NO_REVOCATION_CHECK</code>）导致 git 网络操作失败</td><td><span class="tag bad">高</span></td><td>无法推送/克隆</td><td>已获用户授权，仅在单条命令使用 <code>-c http.schannelCheckRevoke=false</code>（仍校验证书链与域名），不写入全局配置；若证书链本身异常，改用 SSH 远端</td></tr>
+    <tr><td>换卷后上网题判分口径与当前卷不同</td><td><span class="tag warn">中</span></td><td>图片/文本项失分</td><td>保留「同名 → 字节 → 最接近 → 首张」降级链并逐级告警；12-25 抽样验证后按结果调整</td></tr>
+    <tr><td>评分点 XML 畸形路径</td><td><span class="tag warn">中</span></td><td>写到错误位置</td><td>N1 已加净化与越界告警；出现告警需人工核对题库 XML 后再跑</td></tr>
+    <tr><td>选择题窗口 UI 结构变化</td><td><span class="tag warn">中</span></td><td>自动点选失败</td><td>3 轮重试 + <code>mismatch</code> 告警 + 手工兜底；失败不误报成功（rc=1）</td></tr>
+    <tr><td>全量备份占磁盘（每次覆盖前复制整目录）</td><td><span class="tag warn">低</span></td><td>磁盘占用增长</td><td>提供 <code>--no-backup</code>；备份目录在 <code>WEXAM\_答案备份_*</code>，可按需清理</td></tr>
+    <tr><td>Release 上传 23 MB 受网络影响中断</td><td><span class="tag warn">低</span></td><td>附件与本地不一致</td><td>上传后校验服务端 digest 与本地 <code>87decd992d4e591b</code> 一致，不一致则重传</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>七、可追溯性附录</h2>
+  <h3>7.1 版本与提交</h3>
+  <table>
+    <tr><th>项</th><th>值</th></tr>
+    <tr><td>仓库 / 分支</td><td><code>https://github.com/zzslysyx/ncre-ms-offline-answer.git</code> / <code>main</code></td></tr>
+    <tr><td>本次提交</td><td><code>193a320e8f645709ae2fdfcf65c5f27a45e8dd2e</code>（父提交 <code>53ce651</code>）</td></tr>
+    <tr><td>变更规模</td><td>5 文件，<code>+864 / −60</code></td></tr>
+    <tr><td>远程 main</td><td><code>git ls-remote origin refs/heads/main</code> = <code>193a320e8f64…</code>（与本地一致）</td></tr>
+    <tr><td>远程文件一致性</td><td><code>git hash-object</code> 与 <code>git rev-parse origin/main:&lt;file&gt;</code> 逐文件相等：脚本 <code>299f0958…</code>、README <code>215af8d2…</code>、三个测试 <code>5c5bbe9d…</code> / <code>6c99e06c…</code> / <code>e313ac02…</code></td></tr>
+    <tr><td>远端克隆验证</td><td>临时目录克隆后：<code>git log -1</code>=<code>193a320</code>；单测 30 项 <code>OK</code>；控分扫描 0 违例；<code>--dry-run</code> rc=0 且识别组合卷 <code>MSW55/MSE56/MSP52/MSB9/MSI5</code></td></tr>
+  </table>
+  <h3>7.2 产物指纹</h3>
+  <table>
+    <tr><th>产物</th><th>大小 / 规模</th><th>sha256（前 16 位）</th></tr>
+    <tr><td><code>ncre_ms_answer.py</code></td><td>125,711 B / 2859 行</td><td><code>d749c73b023998a4</code></td></tr>
+    <tr><td><code>一键答题_U盘版.zip</code> / <code>一键答题_完整包.zip</code></td><td>23,608,103 B / 2187 项</td><td><code>87decd992d4e591b</code>（四个位置字节一致）</td></tr>
+    <tr><td>测试套件</td><td>3 文件 / 30 用例</td><td><code>tests/test_ncre_ms_answer.py</code> 等</td></tr>
+  </table>
+  <h3>7.3 复现命令</h3>
+  <p class="small">
+    单元测试：<code>python -m unittest discover -s tests -v</code><br>
+    真实回归：<code>python tests/regression_realdata.py</code>（需本机 <code>G:\计算机\MS</code> 与考生目录；只写系统临时目录）<br>
+    控分扫描：<code>python tests/regression_score_sweep.py</code><br>
+    远程一致性：<code>git ls-remote origin refs/heads/main</code> 与 <code>git hash-object &lt;file&gt;</code> 对比 <code>git rev-parse origin/main:&lt;file&gt;</code>
+  </p>
+</section>
+
+<footer>
+  <p>本报告数据均取自 2026-12-23 本机实际执行结果；脚本与测试的改动见提交 <code>193a320</code>。</p>
+</footer>
+
+</div>
+</body>
+</html>

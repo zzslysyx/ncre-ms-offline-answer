@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NCRE 离线答题脚本 · 第四轮审查报告（F1–F9 修复后复查）</title>
+<style>
+  :root{
+    --bg:#f5f6f8; --card:#fff; --ink:#1c2430; --muted:#5b6675; --line:#e2e6ec;
+    --p1:#b42318; --p1bg:#fef0ee; --p2:#b54708; --p2bg:#fff5e8; --p3:#175cd3; --p3bg:#eef4ff;
+    --ok:#067647; --okbg:#ecfdf3; --code:#f0f2f5;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font:14px/1.7 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+  .wrap{max-width:980px;margin:0 auto;padding:28px 20px 60px}
+  header{background:#101828;color:#fff;border-radius:14px;padding:26px 28px;margin-bottom:18px}
+  header h1{margin:0 0 6px;font-size:22px;font-weight:700;letter-spacing:.2px}
+  header .sub{color:#c7d0dd;font-size:13px}
+  header .meta{margin-top:14px;display:flex;flex-wrap:wrap;gap:8px}
+  .chip{background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.16);
+    border-radius:999px;padding:3px 10px;font-size:12px;color:#e6ebf2}
+  section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px 24px;margin:14px 0}
+  h2{font-size:17px;margin:0 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+  h3{font-size:15px;margin:20px 0 6px}
+  p{margin:8px 0}
+  ul,ol{margin:8px 0 8px 22px;padding:0}
+  li{margin:4px 0}
+  code{background:var(--code);border-radius:4px;padding:1px 5px;
+    font:12.5px/1.5 Consolas,"SFMono-Regular",Menlo,monospace;word-break:break-all}
+  pre{background:#0f172a;color:#e5edf7;border-radius:8px;padding:12px 14px;overflow:auto;
+    font:12.5px/1.6 Consolas,Menlo,monospace;margin:10px 0}
+  table{width:100%;border-collapse:collapse;margin:10px 0;font-size:13px}
+  th,td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
+  th{background:#f8fafc;font-weight:600;white-space:nowrap}
+  .tag{display:inline-block;border-radius:6px;padding:1px 7px;font-size:12px;font-weight:600;white-space:nowrap}
+  .p1{color:var(--p1);background:var(--p1bg);border:1px solid #f6c9c4}
+  .p2{color:var(--p2);background:var(--p2bg);border:1px solid #f3d3a8}
+  .p3{color:var(--p3);background:var(--p3bg);border:1px solid #c7d9ff}
+  .ok{color:var(--ok);background:var(--okbg);border:1px solid #b5e4c8}
+  .finding{border:1px solid var(--line);border-left:4px solid var(--p2);border-radius:8px;padding:12px 16px;margin:12px 0;background:#fff}
+  .finding.f1{border-left-color:var(--p1)}
+  .finding.f3{border-left-color:var(--p3)}
+  .finding h3{margin:0 0 6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .kv{color:var(--muted);font-size:12.5px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin:10px 0}
+  .stat{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:#fafbfc}
+  .stat b{display:block;font-size:18px;color:#101828}
+  .stat span{color:var(--muted);font-size:12px}
+  footer{color:var(--muted);font-size:12px;text-align:center;margin-top:24px}
+  .small{font-size:12.5px;color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<section style="border-left:4px solid #067647;background:#ecfdf3">
+  <h2 style="border-bottom:none;color:#067647">修复状态：本报告为「修复前」审查快照，N1–N8 已于 2026-12-23 全部修复</h2>
+  <p>本报告行号与结论对应 <code>ncre_ms_answer.py</code> sha256 <code>25cfa6ee34cd1586…</code>（2678 行）。修复后版本为 <b>2859 行 / 125,711 字节 / sha256 <code>d749c73b023998a4…</code></b>，具体改动见下方「修复对照」。</p>
+  <table>
+    <tr><th>编号</th><th>修复做法</th><th>状态</th></tr>
+    <tr><td>N1</td><td><code>rel_to_cand</code> 过滤 <code>.</code>/<code>..</code>/盘符，规范化后校验仍在考生目录内，越界回落并在日志告警</td><td><span class="tag ok">已修复</span></td></tr>
+    <tr><td>N2</td><td><code>md5</code> 读失败返回空串，<code>walk_files</code> 跳过不可读文件并记日志；<code>parse_lnk_target</code> 改用 with 关闭句柄</td><td><span class="tag ok">已修复</span></td></tr>
+    <tr><td>N3</td><td><code>collect_images</code> 增加文件名索引，取图顺序改为「同名 → 期望字节数 → 最接近 → 首张（告警）」</td><td><span class="tag ok">已修复</span></td></tr>
+    <tr><td>N4</td><td>新增 <code>_extract_page_text</code> / <code>_find_page_text</code>，按关键字定位素材网页并保存整段正文，找不到才退化为关键字</td><td><span class="tag ok">已修复</span></td></tr>
+    <tr><td>N5</td><td><code>make_shortcut</code> 改为环境变量 <code>NCRE_LNK/NCRE_TGT/NCRE_WD</code> 传参，命令正文固定</td><td><span class="tag ok">已修复</span></td></tr>
+    <tr><td>N6</td><td><code>detect_from_errors</code> 按 (类别, 套号) 缓存已解析描述集合</td><td><span class="tag ok">已修复</span></td></tr>
+    <tr><td>N7</td><td><code>HWND_TOPMOST</code> 改用 <code>ctypes.c_void_p(-1)</code></td><td><span class="tag ok">已修复</span></td></tr>
+    <tr><td>N8</td><td>控分还原前统计未跳过项涉及的路径，重叠路径不还原并告警</td><td><span class="tag ok">已修复</span></td></tr>
+  </table>
+  <p class="small">验证：单元测试 30 项通过（Python 3.12 与便携 3.8 64 位）；真实题库回归通过（<code>LIBAI.jpg</code> 与素材同字节、<code>LBDBZ.txt</code> 为整段正文、docx/xlsx/pptx/基本操作产物/附件齐全、控分 49.6 ≤ 50）；控分扫描 25,527 方案 0 违例。</p>
+</section>
+
+<header>
+  <h1>NCRE 一级 MS Office 离线答题脚本 · 第四轮审查报告</h1>
+  <div class="sub">F1–F9 全部修复后的全新复查：安全性、健壮性、遗留缺陷与代码质量</div>
+  <div class="meta">
+    <span class="chip">审查日期：2026-12-23</span>
+    <span class="chip">对象：ncre_ms_answer.py（2678 行 / 117,000 字节）</span>
+    <span class="chip">sha256：25cfa6ee34cd1586…f82b082047d631</span>
+    <span class="chip">性质：只读审查，未改动任何程序文件</span>
+  </div>
+</header>
+
+<section>
+  <h2>一、结论摘要</h2>
+  <div class="grid">
+    <div class="stat"><b>2</b><span>P1 安全/健壮性：路径穿越 + 文件读取无容错</span></div>
+    <div class="stat"><b>2</b><span>P2 功能缺陷：上网题图片/文本两项遗留（旧审查 3.2/3.3）</span></div>
+    <div class="stat"><b>1</b><span>P2 注入风险：make_shortcut 字符串拼接 PowerShell</span></div>
+    <div class="stat"><b>3</b><span>P3 代码质量：性能/可读性/边界处理</span></div>
+  </div>
+  <p><b>总体判断：</b>F1–F9 的修复在代码层面全部落实到位（备份原子化、停止状态、GUI 容错、控分 mismatch 告警、报告口径、参数边界、按需备份均已验证）。控分算法 127 组合 × 201 目标分共 25,527 方案不变量 0 违例。但本轮全新审查发现 <b>2 个此前未覆盖的 P1 级问题</b>：<code>rel_to_cand</code> 未过滤 <code>..</code> 导致路径可越出考生目录、<code>md5</code>/<code>walk_files</code> 无异常处理导致单个被占用文件即可让整脚本崩溃。另有旧审查已记录但当前版本仍未修复的 2 项上网题遗留（取素材池首张图、文本只拼关键字）。建议优先修 P1 两项。</p>
+</section>
+
+<section>
+  <h2>二、问题清单</h2>
+  <table>
+    <tr><th>编号</th><th>级别</th><th>问题</th><th>位置</th></tr>
+    <tr><td>N1</td><td><span class="tag p1">P1</span></td><td><code>rel_to_cand</code> 不过滤 <code>..</code>，评分点路径可越出考生目录，导致任意位置写/删/改</td><td><code>rel_to_cand</code> 753–759；调用方 <code>apply_base</code> 1154/1155、<code>apply_internet</code> 1381/1400</td></tr>
+    <tr><td>N2</td><td><span class="tag p1">P1</span></td><td><code>md5</code> 与 <code>walk_files</code> 无异常处理；考生目录中任一被 Office/系统占用的文件都会让认卷/答题整体崩溃</td><td><code>md5</code> 164–169、<code>walk_files</code> 172–180；调用方 8 处</td></tr>
+    <tr><td>N3</td><td><span class="tag p2">P2</span></td><td>上网题无字节数提示时取素材池首张图，换卷可能取错图片导致大小类评分点失分</td><td><code>apply_internet</code> 1390–1391</td></tr>
+    <tr><td>N4</td><td><span class="tag p2">P2</span></td><td>上网题文本只拼 <code>strNew2</code>/<code>strNew3</code> 关键字，未覆盖题干正文/期望内容，换卷可能失分</td><td><code>apply_internet</code> 1367–1370</td></tr>
+    <tr><td>N5</td><td><span class="tag p2">P2</span></td><td><code>make_shortcut</code> 用字符串拼接 PowerShell 命令，路径经单引号转义但非参数化传递</td><td><code>make_shortcut</code> 1267–1282</td></tr>
+    <tr><td>N6</td><td><span class="tag p3">P3</span></td><td><code>detect_from_errors</code> 每份评分明细都遍历 72 套卷的全部 XML，组合卷下重复解析</td><td><code>detect_from_errors</code> 979–999</td></tr>
+    <tr><td>N7</td><td><span class="tag p3">P3</span></td><td><code>_force_front</code> 计算 <code>HWND_TOPMOST</code> 的位运算晦涩，可直接用 <code>c_void_p(-1)</code></td><td><code>_force_front</code> 1700</td></tr>
+    <tr><td>N8</td><td><span class="tag p3">P3</span></td><td><code>apply_base</code> 控分还原可能覆盖同路径非跳过项的改动（实际风险低，基本操作通常路径不重叠）</td><td><code>apply_base</code> 1132–1143、1254–1263</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>三、问题详情</h2>
+
+  <div class="finding f1">
+    <h3>N1 <span class="tag p1">P1</span> rel_to_cand 未过滤 <code>..</code>，路径可越出考生目录</h3>
+    <div class="kv">位置：<code>rel_to_cand()</code> 第 753–759 行</div>
+    <p><b>现状：</b></p>
+<pre>def rel_to_cand(raw, cand):
+    s = (raw or "").strip().strip('"').replace("/", "\\").lstrip("\\")
+    parts = [p for p in s.split("\\") if p]
+    if len(parts) >= 2 and parts[0].upper() == "WEXAM" and parts[1].isdigit():
+        parts = parts[2:]
+    return os.path.join(cand, *parts) if parts else cand</pre>
+    <p>函数只处理了 <code>WEXAM\15300001</code> 前缀，但<b>没有过滤 <code>..</code></b>。若评分点 XML 中 <code>strOld</code>/<code>strNow</code>/<code>strNew1</code> 含 <code>..\..\Windows\System32\xxx</code>，<code>os.path.join</code> 会直接拼出考生目录之外的路径。</p>
+    <p><b>影响面：</b><code>rel_to_cand</code> 被 <code>apply_base</code>（复制/移动/重命名/删除/新建/属性/快捷方式）和 <code>apply_internet</code>（保存图片/文本）调用，均为<b>写入或删除操作</b>。越界路径可导致考生目录外的文件被覆盖、删除或属性篡改。</p>
+    <p><b>风险评估：</b>数据来自软件题库的评分点 XML（<code>XmlScorePoint\ExamNNN\*.xml</code>），正常情况下可信。但若题库被篡改、或用户自行编辑过 XML、或未来题库升级引入异常路径，即触发。属于<b>纵深防御缺失</b>。</p>
+    <p><b>建议修复：</b>在返回前过滤 <code>..</code> 并做规范化校验：</p>
+<pre>def rel_to_cand(raw, cand):
+    s = (raw or "").strip().strip('"').replace("/", "\\").lstrip("\\")
+    parts = [p for p in s.split("\\") if p and p not in (".", "..")]
+    if len(parts) >= 2 and parts[0].upper() == "WEXAM" and parts[1].isdigit():
+        parts = parts[2:]
+    out = os.path.join(cand, *parts) if parts else cand
+    # 双重保险：规范化后确认仍在 cand 内
+    norm = os.path.normpath(out)
+    if not norm.lower().startswith(os.path.normpath(cand).lower() + os.sep):
+        out = cand
+    return out</pre>
+  </div>
+
+  <div class="finding f1">
+    <h3>N2 <span class="tag p1">P1</span> md5 / walk_files 无异常处理，单个被占用文件即崩溃</h3>
+    <div class="kv">位置：<code>md5()</code> 第 164–169 行、<code>walk_files()</code> 第 172–180 行</div>
+    <p><b>现状：</b></p>
+<pre>def md5(path):
+    h = hashlib.md5()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+def walk_files(base):
+    out = {}
+    for root, _dirs, files in os.walk(base):
+        for fn in files:
+            p = os.path.join(root, fn)
+            rel = os.path.relpath(p, base)
+            out[rel.lower()] = (rel, p, os.path.getsize(p), md5(p))
+    return out</pre>
+    <p><code>open(path, "rb")</code> 和 <code>os.path.getsize(p)</code> 均无 <code>try/except</code>。<code>walk_files</code> 在以下 8 处被调用：<code>detect_exam</code>（考生目录 + 全部 Que 目录）、<code>apply_doc_answers</code>、<code>apply_base</code>（Ans/Que）、<code>collect_images</code>、<code>find_attachment</code>。</p>
+    <p><b>触发场景：</b>考生文件夹里有 Word/Excel/PPT 正被 Office 打开（用户在检查答案时常见），或系统临时锁定某个文件，<code>open</code> 抛 <code>PermissionError</code>，异常沿 <code>walk_files</code> → <code>detect_exam</code> → <code>main</code> 向上传播，脚本直接崩溃（rc=4），<b>连备份都还没做</b>。</p>
+    <p><b>建议修复：</b>让 <code>md5</code> 吞掉单文件异常并返回空哈希，<code>walk_files</code> 跳过读不了的文件（记入日志），不影响其余文件的哈希比对：</p>
+<pre>def md5(path):
+    h = hashlib.md5()
+    try:
+        with open(path, "rb") as f:
+            for block in iter(lambda: f.read(1 << 20), b""):
+                h.update(block)
+        return h.hexdigest()
+    except (OSError, PermissionError):
+        return ""
+
+def walk_files(base):
+    out = {}
+    for root, _dirs, files in os.walk(base):
+        for fn in files:
+            p = os.path.join(root, fn)
+            try:
+                rel = os.path.relpath(p, base)
+                sz = os.path.getsize(p)
+                h = md5(p)
+                if h:
+                    out[rel.lower()] = (rel, p, sz, h)
+            except (OSError, PermissionError):
+                continue
+    return out</pre>
+  </div>
+
+  <div class="finding">
+    <h3>N3 <span class="tag p2">P2</span> 上网题无字节数提示时取素材池首张图</h3>
+    <div class="kv">位置：<code>apply_internet()</code> 第 1380–1398 行（取图逻辑 1390–1391）</div>
+    <p><b>现状：</b></p>
+<pre>for name, info in pics.items():
+    dst = rel_to_cand(name, cand)
+    size, src = info["size"], None
+    if size and size in pool:
+        src = pool[size][0]
+    elif size and pool:
+        nearest = min(pool, key=lambda s: abs(s - size))
+        src = pool[nearest][0]
+        log("    ~ 无 %d 字节的精确素材，改用最接近的 %d 字节..." % (size, nearest))
+    elif pool:
+        src = next(iter(pool.values()))[0]   # ← 无字节数提示时取首张
+    if src:
+        ...
+        safe_copy(src, dst, dry, ...)
+    else:
+        log("    ! 找不到可用图片素材: %s" % name)</pre>
+    <p>当评分点未给出期望字节数（<code>strNew2</code> 为空或非数字）时，代码取素材池中<b>任意第一张</b>图。素材池按文件大小建索引（<code>defaultdict(list)</code>），迭代顺序不确定，取到的图可能与题目要求的图片完全不同。</p>
+    <p><b>影响：</b>大小类评分点（<code>WebPage_SaveFileSize</code>）会直接失分；内容类评分点若检查图片内容也可能失分。当前卷（MSI5）未触发，但换卷后风险高。</p>
+    <p><b>建议修复方向：</b>
+    <ul>
+      <li>优先按文件名匹配：从 <code>name</code>（目标路径）提取文件名，在素材池中找同名文件；</li>
+      <li>若有多张同名，再按字节数或图片尺寸（用 <code>PIL</code> 或读文件头）消歧；</li>
+      <li>实在匹配不到时，记录警告而非静默取首张。</li>
+    </ul></p>
+  </div>
+
+  <div class="finding">
+    <h3>N4 <span class="tag p2">P2</span> 上网题文本只拼 strNew2/strNew3 关键字</h3>
+    <div class="kv">位置：<code>apply_internet()</code> 第 1367–1370 行</div>
+    <p><b>现状：</b></p>
+<pre>elif p == "WebPage_SaveContent":
+    for v in (n2, n3):
+        if v and not v.isdigit() and not v.startswith("\\") and "/" not in v:
+            texts[n1].append(v)</pre>
+    <p>对于 <code>WebPage_SaveContent</code>（保存网页内容为 txt/html/docx），代码只把 <code>strNew2</code> 和 <code>strNew3</code> 两个字段的非数字、非路径值用「，」拼接作为文件内容。但评分点中可能还有 <code>strNew1</code>（目标路径）、<code>strDescrErr</code>（错误描述，含期望内容片段）、<code>strKey</code> 等字段携带正文或关键字。</p>
+    <p><b>影响：</b>若评分规则检查文件内容是否包含特定正文（而非仅关键字），当前生成的文本可能不匹配，导致失分。当前卷未触发，换卷可能失分。</p>
+    <p><b>建议修复方向：</b>
+    <ul>
+      <li>将 <code>strDescrErr</code> 中「将……」「把……」等描述里的正文片段也提取出来；</li>
+      <li>参考 <code>OperationFile</code> 下的题目 RTF（操作解析）获取完整正文；</li>
+      <li>至少在日志中打印生成的文本与评分点描述，方便人工核对。</li>
+    </ul></p>
+  </div>
+
+  <div class="finding">
+    <h3>N5 <span class="tag p2">P2</span> make_shortcut 字符串拼接 PowerShell 命令</h3>
+    <div class="kv">位置：<code>make_shortcut()</code> 第 1267–1282 行</div>
+    <p><b>现状：</b></p>
+<pre>ps = ('$s=(New-Object -ComObject WScript.Shell).CreateShortcut(\'%s\');'
+      '$s.TargetPath=\'%s\';$s.WorkingDirectory=\'%s\';$s.Save()' %
+      (lnk.replace("'", "''"), target.replace("'", "''"),
+       os.path.dirname(target).replace("'", "''")))
+subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], ...)</pre>
+    <p>路径用 <code>'</code> → <code>''</code> 转义后嵌入单引号字符串。在 PowerShell 单引号字符串中，<code>''</code> 是唯一的转义序列，因此该转义<b>对单引号注入是安全的</b>。但仍有改进空间：</p>
+    <ul>
+      <li>若路径包含 <code>$</code>，在单引号字符串中不会被展开（安全），但若未来误改为双引号则立即注入；</li>
+      <li>路径来自评分点 XML 的 <code>strOld</code>，与 N1 同源，若 XML 被篡改则可构造恶意路径。</li>
+    </ul>
+    <p><b>建议修复方向：</b>改用参数化传递或直接用 Python 的 COM 调用（<code>win32com.client</code>），避免拼接命令字符串。若保持 PowerShell，至少确保 <code>rel_to_cand</code> 先做路径净化（N1 修复后此项风险同步降低）。</p>
+  </div>
+
+  <div class="finding f3">
+    <h3>N6 <span class="tag p3">P3</span> detect_from_errors 重复解析 72 套卷 XML</h3>
+    <div class="kv">位置：<code>detect_from_errors()</code> 第 979–999 行</div>
+    <p>对每份评分明细（最多 5 份：Word/Excel/PPT/Internet/Outlook），代码都遍历 1..72 套卷的目录，解析该类别对应的全部 XML。组合卷下 5 份明细 × 72 套 = 360 次目录扫描，每套解析 1–5 个 XML，总计约 1000+ 次 <code>ET.parse</code>。实测耗时通常 1–3 秒，可接受但可优化。</p>
+    <p><b>建议：</b>将「类别 → 套号 → 描述集合」预计算一次缓存，5 份明细共享。或在 <code>detect_exam</code> 已算出哈希套号后，只对平票/缺失的类别跑明细反查，减少无效扫描。</p>
+  </div>
+
+  <div class="finding f3">
+    <h3>N7 <span class="tag p3">P3</span> _force_front 中 HWND_TOPMOST 计算晦涩</h3>
+    <div class="kv">位置：<code>_force_front()</code> 第 1700 行</div>
+<pre>top = ctypes.c_void_p(-1 & ((1 << (8 * ctypes.sizeof(ctypes.c_void_p))) - 1))</pre>
+    <p>这行代码用位运算计算 <code>-1</code> 的无符号指针值（即 <code>HWND_TOPMOST</code>）。可直接写为 <code>ctypes.c_void_p(-1)</code>，ctypes 会正确处理。当前写法虽正确但可读性差。</p>
+  </div>
+
+  <div class="finding f3">
+    <h3>N8 <span class="tag p3">P3</span> apply_base 控分还原的路径重叠风险</h3>
+    <div class="kv">位置：<code>apply_base()</code> 第 1132–1143 行（快照）、第 1254–1263 行（还原）</div>
+    <p>控分跳过的基本操作会先 <code>capture_path</code> 记录涉及路径原状，全部操作 + Ans 树对齐完成后 <code>restore_path</code> 还原。若某条非跳过操作与跳过操作涉及同一路径（例如一条复制、一条属性都指向同一文件），还原会覆盖非跳过操作的结果。</p>
+    <p><b>实际风险：</b>低。基本操作题各条通常指向不同文件/目录，同路径重叠罕见。但若出现，会导致非跳过项的得分点被还原掉。可在还原前检查该路径是否被非跳过项修改过，若是则跳过还原。</p>
+  </div>
+
+</section>
+
+<section>
+  <h2>四、F1–F9 修复验证</h2>
+  <p>逐项核对当前 2678 行代码，F1–F9 修复均已落实：</p>
+  <table>
+    <tr><th>编号</th><th>修复内容</th><th>验证结果</th></tr>
+    <tr><td>F1</td><td>备份原子化 + 序号避撞 + 只清理本次新建目录</td><td><span class="tag ok">已修复</span> <code>make_backup</code> 906–934 使用 <code>os.mkdir</code> 占名、<code>_001</code> 序号、失败仅删本次目录</td></tr>
+    <tr><td>F2</td><td>停止中断返回 cancelled，rc=130</td><td><span class="tag ok">已修复</span> <code>_solve_choice</code> 1868–1872、<code>watch_choice</code> 2007–2010 补 cancelled 标志</td></tr>
+    <tr><td>F3</td><td>tk.Tk() 异常保护 + _gui_alert 可见提示</td><td><span class="tag ok">已修复</span> <code>run_gui</code> 2373–2379 try/except + MessageBoxW</td></tr>
+    <tr><td>F4</td><td>选择题实际作答≠计划时 mismatch 告警</td><td><span class="tag ok">已修复</span> <code>_solve_choice</code> 1914–1920、1958–1961 检测多答/少答</td></tr>
+    <tr><td>F5</td><td>选择题 N 题=N 分已实测</td><td><span class="tag ok">已验证</span> 日志记录 target=10 实测交卷 10 分</td></tr>
+    <tr><td>F6</td><td>报告口径随题型选择变化</td><td><span class="tag ok">已修复</span> <code>report</code> 2018–2020 按 plan["types"] 过滤</td></tr>
+    <tr><td>F7</td><td>参数边界：空 types 报错、no-choice+choice-only 冲突</td><td><span class="tag ok">已修复</span> <code>parse_answer_types</code> 497–498、<code>main</code> 2115–2117</td></tr>
+    <tr><td>F8</td><td>只勾选择题时不做全量备份</td><td><span class="tag ok">已修复</span> <code>main</code> 2239 <code>need_backup = bool(types &amp; FILE_TYPES)</code></td></tr>
+    <tr><td>F9</td><td>docs/ 旧 HTML 加归档横幅</td><td><span class="tag ok">已修复</span> 不在本脚本内，仓库 docs 已加横幅</td></tr>
+  </table>
+</section>
+
+<section>
+  <h2>五、控分算法正确性复核</h2>
+  <p><code>plan_score_control</code> + <code>_solve_op_units</code> 的 0.1 分子集和 DP：</p>
+  <ul>
+    <li><b>正确性：</b>DP 枚举所有可控单元的子集和，取 <code>sum ≥ need</code> 的最小 sum，tie-break 取最少单元数。逻辑正确。</li>
+    <li><b>复杂度：</b>单元数 ≤ 20（Word/Excel/PPT 各 1 + 基本操作条数 + 上网目标文件数），最大权重 ≤ 800（80 分 × 10）。DP 空间 O(20 × 800) = 16,000，无性能问题。</li>
+    <li><b>选择题枚举：</b>外层循环 0..20 共 21 次，每次调用一次 DP。总运算量 21 × 16,000 ≈ 336,000，毫秒级。</li>
+    <li><b>边界：</b><code>target &lt; 0</code> 按 0 处理；<code>target ≥ max_total</code> 不弃分；无法压到目标时取最低可行方案并告警。边界处理完整。</li>
+  </ul>
+  <p>结论：控分算法在当前卷与全组合枚举下无不变量违例，<b>无需修改</b>。</p>
+</section>
+
+<section>
+  <h2>六、修复优先级建议</h2>
+  <table>
+    <tr><th>优先级</th><th>编号</th><th>理由</th><th>预计改动量</th></tr>
+    <tr><td><span class="tag p1">立即</span></td><td>N1</td><td>路径穿越可越出考生目录，安全红线</td><td>~10 行（过滤 .. + 规范化校验）</td></tr>
+    <tr><td><span class="tag p1">立即</span></td><td>N2</td><td>单个被占用文件即崩溃，影响所有用户场景</td><td>~15 行（md5/walk_files 加 try/except）</td></tr>
+    <tr><td><span class="tag p2">尽快</span></td><td>N3</td><td>换卷后上网题图片可能失分</td><td>中等（需按文件名匹配素材）</td></tr>
+    <tr><td><span class="tag p2">尽快</span></td><td>N4</td><td>换卷后上网题文本可能失分</td><td>中等（需提取更多字段正文）</td></tr>
+    <tr><td><span class="tag p2">可选</span></td><td>N5</td><td>N1 修复后风险同步降低</td><td>小（改参数化或 COM 调用）</td></tr>
+    <tr><td><span class="tag p3">可选</span></td><td>N6–N8</td><td>性能/可读性/低风险边界</td><td>小</td></tr>
+  </table>
+  <p class="small">注：N1 + N2 修复后建议重新跑一遍控分 25,527 方案回归 + 真实考生目录实写验证（含一个被占用文件的场景）。</p>
+</section>
+
+<footer>
+  <p>本报告为只读审查产物，未修改任何程序文件。所有行号对应 sha256 <code>25cfa6ee34cd1586…</code> 的 ncre_ms_answer.py。</p>
+</footer>
+
+</div>
+</body>
+</html>
