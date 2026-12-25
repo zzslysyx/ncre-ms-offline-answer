@@ -153,3 +153,16 @@ ncre-ms-offline-answer/
 - bat 为纯 ASCII + CRLF，**不使用 `chcp 65001`**：Win7 点阵字体控制台下该代码页会使含中文的 `%~dp0` 传给 CreateProcess 时错乱，导致便携 Python 启动失败。Python 自身的中文日志走 Unicode 控制台 API，不受影响。
 - 若目录名含中文，bat 会打印 `[WARN]` 提示改成纯英文名（如 `NCRE`）；改名不是必需，仅作保守兜底。
 - 仍失败时手动执行 `py -3.8 ncre_ms_answer.py --dry-run`；再按提示确认 Win7 SP1 + KB2533623 + VC++ 2015-2019 Redist。
+
+## 发布校验（Release v1.0.0 附件）
+
+对外分发的唯一完整包是 Release 附件 `ncre-ms-answer-portable-v1.0.0.zip`（23,608,767 B，sha256 `bcc8b3bdd5b15999d2a9e7c205cdea1962356240db0b63351ade6fd2904561bd`）。它 = 本仓库源码 + 两套便携 Python 运行时，共 2187 项、不含 `__pycache__`。包内四个关键文件必须与下表一致（可用 `python -c "import zipfile,hashlib; z=zipfile.ZipFile('<包>'); print(hashlib.sha256(z.read('ncre_ms_answer.py')).hexdigest())"` 核对）：
+
+| 条目 | 字节 | sha256 前 16 位 |
+|---|---|---|
+| `ncre_ms_answer.py` | 125711 | `d749c73b023998a4` |
+| `一键答题.bat` | 3005 | `2c7667f69b4554ff` |
+| `命令行答题.bat` | 3546 | `437d4d06777c85dc` |
+| `预览_不改动.bat` | 3571 | `22985e4fc183bf1e` |
+
+2026-12-25 最终审查发现此前附件内主脚本被回退为旧版 `25cfa6ee`，已按原 zip 元数据保真重打包并同步桌面成品与汇总副本；完整审查方法、问题清单与校验结论见 [`docs/发布校验记录_2026-12-25.md`](docs/发布校验记录_2026-12-25.md)。
