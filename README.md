@@ -145,3 +145,11 @@ ncre-ms-offline-answer/
 ## 许可
 
 本仓库源码采用 [MIT License](LICENSE)。Python 解释器、UCRT / VC++ 运行库、模拟考场软件及其题库分属各自版权方，不在本许可范围内，也未包含在本仓库中。
+
+### 启动失败排查（Win7 / U 盘）
+
+三个 bat 会依次尝试随包便携 Python 64/32 位、`py -3.8`、`python` 与常见安装目录，**任一能启动即使用**，全部失败才报错并打印解释器真实报错（不再静默 `exit /b 6`）。因此目标机只要装有 Python 3.8 就能直接运行。
+
+- bat 为纯 ASCII + CRLF，**不使用 `chcp 65001`**：Win7 点阵字体控制台下该代码页会使含中文的 `%~dp0` 传给 CreateProcess 时错乱，导致便携 Python 启动失败。Python 自身的中文日志走 Unicode 控制台 API，不受影响。
+- 若目录名含中文，bat 会打印 `[WARN]` 提示改成纯英文名（如 `NCRE`）；改名不是必需，仅作保守兜底。
+- 仍失败时手动执行 `py -3.8 ncre_ms_answer.py --dry-run`；再按提示确认 Win7 SP1 + KB2533623 + VC++ 2015-2019 Redist。
